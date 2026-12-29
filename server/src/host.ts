@@ -19,6 +19,7 @@ import {
 import { WebSocket, WebSocketServer } from "ws";
 import { silentLogger, type Logger } from "./log.js";
 import { serveGit } from "./gitserve.js";
+import { readShared } from "./shared.js";
 import type { AppReleases } from "./apps.js";
 import { isAllowedRemote } from "./net.js";
 import { Desk, DeskError } from "./desk.js";
@@ -220,6 +221,16 @@ export class Host extends EventEmitter<HostEvents> {
     if (!conn || conn.ws.readyState !== WebSocket.OPEN) return false;
     this.send(conn, message);
     return true;
+  }
+
+  private requiresField(): { requires?: Record<string, string> } {
+    if (!this.codebase) return {};
+    try {
+      const r = readShared(this.codebase).requires;
+      return r ? { requires: r } : {};
+    } catch {
+      return {}; // a broken huddle.json shouldn't stop anyone from signing in
+    }
   }
 
   /** The codebase's folder name, e.g. "PuyaCraft" (the default folder of a developer's copy). */
@@ -497,6 +508,7 @@ export class Host extends EventEmitter<HostEvents> {
       restore: this.restore(developer),
       codebase: this.codebaseName,
       ...(this.app?.latest() ? { app: { version: this.app.latest()!.version } } : {}),
+      ...this.requiresField(),
     });
     this.emit("online", developer);
     this.broadcastStatus(conn);

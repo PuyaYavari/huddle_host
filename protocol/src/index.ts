@@ -339,6 +339,8 @@ export const Welcome = z.object({
   codebase: z.string().max(200).optional(),
   /** The newest desktop app the host serves, absent if none is published (client 0004 decision 9). */
   app: z.object({ version: z.string().max(40) }).optional(),
+  /** What the codebase's commands need (huddle.json), for the app's setup checks (client 0004 decisions 7, 12). */
+  requires: z.record(z.string().max(40), z.string().max(40)).optional(),
 });
 
 export const RefusedReason = z.enum([

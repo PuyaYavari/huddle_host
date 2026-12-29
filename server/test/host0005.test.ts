@@ -152,6 +152,7 @@ describe("the welcome and app.available", () => {
     expect(announced.version).toBe("0.3.0");
     const second = await joinAs("Adrian");
     expect(second.welcome.app).toEqual({ version: "0.3.0" });
+    expect(second.welcome.requires).toEqual({ java: ">=17" });
   });
 });
 

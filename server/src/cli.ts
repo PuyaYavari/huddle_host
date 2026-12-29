@@ -139,7 +139,7 @@ switch (command) {
       const { code, invite } = store.createInvite(spec, new Date());
       console.log(`Invite code for ${invite.name} (${invite.developerId !== null ? "new device" : invite.role}): ${code}`);
       console.log(`Single use; expires ${new Date(invite.expiresAt).toLocaleString()}.`);
-      console.log(`They run: huddle join <this machine's Tailscale address> ${code}`);
+      console.log(`They install the Huddle app from http://<this machine's Tailscale address>:7420/download (or your --port), then enter that address and the code.`);
     } catch (e) {
       fail(e instanceof StoreError ? e.message : String(e));
     }

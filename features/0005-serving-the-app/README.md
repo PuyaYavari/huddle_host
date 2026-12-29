@@ -38,7 +38,7 @@ No new tables: the messages history reads the existing message, reply and clarif
 
 ## Testing
 - `protocol/test/protocol.test.ts`: round-trips for `messages.history`, `messages`, `app.available` and the welcome's new fields (72 tests).
-- `server/test/host0005.test.ts` (9): reading `latest.yml`; publishing keeps the last 3 builds and drops older files, refuses a folder without a build or with the installer missing; `/download` is 404 with a note until a build exists, then links the installer; the installer needs no login, `latest.yml` needs a valid token, other files and paths are 404, POST is 405; the welcome names the codebase and, once published, the newest app; `app.available` reaches connected apps after a publish; `messages.history` returns only your own messages and clarifications with replies, oldest first; `requires` (strings only) is sent with each command.
+- `server/test/host0005.test.ts` (9): reading `latest.yml`; publishing keeps the last 3 builds and drops older files, refuses a folder without a build or with the installer missing; `/download` is 404 with a note until a build exists, then links the installer; the installer needs no login, `latest.yml` needs a valid token, other files and paths are 404, POST is 405; the welcome names the codebase and, once published, the newest app; `app.available` reaches connected apps after a publish; `messages.history` returns only your own messages and clarifications with replies, oldest first; `requires` (strings only) is sent with each command and in the welcome.
 - Host tests: 154 in all (protocol 72, server 82).
 
 ## Implementation notes
@@ -46,6 +46,8 @@ No new tables: the messages history reads the existing message, reply and clarif
 - `server/src/host.ts`: the `app` option; HTTP routes the app first, then git, both only for Tailscale or localhost addresses; the welcome gains `codebase` (the codebase folder's name) and `app`; `app.available` to everyone connected on a new build; `messages.history` answered from `Store.messageHistory`.
 - `server/src/shared.ts`: `requires` (tool → minimum version, strings only); `commands.ts` sends it with each command.
 - `server/src/cli.ts`: `huddle-host publish-app [--from <folder>]`, default the client's `release/` folder next to the host (`<Huddle>/client/release`); `start` serves `<data>/app`.
+- The welcome also carries the codebase's `requires` (from `huddle.json`), so the app's setup can check the machine before the first command (client 0004 decision 12).
+- `huddle-host invite` now tells the developer to install the app from `http://<address>:7420/download` instead of `huddle join`.
 - Protocol 1.5.
 
 ## Commits
