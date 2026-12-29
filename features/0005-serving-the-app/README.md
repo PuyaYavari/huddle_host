@@ -51,3 +51,4 @@ No new tables: the messages history reads the existing message, reply and clarif
 ## Commits
 | Commit | Date | Release | What |
 |---|---|---|---|
+| [f38a149](https://github.com/PuyaYavari/huddle_host/commit/f38a149f05432f66f33480880f14abec27250589) | 2026-12-29 | – | Built: publish-app, download page and update files, welcome fields, app.available, messages history, requires, protocol 1.5, tests |
