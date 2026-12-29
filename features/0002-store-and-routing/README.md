@@ -79,3 +79,4 @@ Built 2026-12-29.
 ## Commits
 | Commit | Date | Release | Change |
 |---|---|---|---|
+| [050c247](https://github.com/PuyaYavari/huddle_host/commit/050c247df34efe5651d59e173b65aa312a38d4dc) | 2026-12-29 | – | Built: desk, routing, hand-on, collisions, owner view, protocol 1.2, lead console, tests |
