@@ -4,7 +4,10 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { SdkAgentRunner } from "./agent.js";
+import { CommandCenter } from "./commands.js";
 import { Coordinator } from "./coordinator.js";
+import { BuildQueue } from "./jobs.js";
+import { Recommendations } from "./recommendations.js";
 import { DEFAULT_AGE_LIMIT_MS, DEFAULT_HAND_ON_MS, Desk } from "./desk.js";
 import { DEFAULT_PORT, Host } from "./host.js";
 import { startLeadConsole } from "./leadconsole.js";
@@ -80,7 +83,15 @@ switch (command) {
       }
     }
     const desk = new Desk({ store, codebase, handOnMs, ageLimitMs });
-    const host = new Host({ store, listen, log, desk });
+    const host = new Host({ store, listen, log, desk, codebase });
+    // Host 0004: commands to clients, the build queue, recommended changes.
+    const send = (id: number, m: Record<string, unknown> & { type: string }) => host.sendTo(id, m as never);
+    const commands = new CommandCenter({ store, codebase, dataDir, send, log });
+    const jobs = new BuildQueue({ store, codebase, dataDir, log });
+    const recommendations = new Recommendations({ store, dataDir, send, log });
+    host.use(commands);
+    host.use(jobs);
+    host.use(recommendations);
     try {
       await host.start();
     } catch (e) {
@@ -91,17 +102,18 @@ switch (command) {
     if (!store.owner()) log("info", "no owner yet: run `huddle-host invite --name <you> --role owner` and join with the code");
     if (values.lead && values["lead-console"]) fail("give --lead or --lead-console, not both");
     let coordinator: Coordinator | null = null;
-    if (values["lead-console"]) startLeadConsole(desk);
+    if (values["lead-console"]) startLeadConsole(desk, console.log, { commands, jobs, recommendations, dataDir });
     if (values.lead) {
       const cfg = readHostConfig(join(dataDir, "host.json"));
       const runner = new SdkAgentRunner({ cwd: codebase, billing: cfg.billing, ...(cfg.model ? { model: cfg.model } : {}), log: (line) => log("info", line) });
-      coordinator = new Coordinator({ store, desk, host, runner, codebase, log, ...(cfg.leadContextLimit ? { leadContextLimit: cfg.leadContextLimit } : {}) });
+      coordinator = new Coordinator({ store, desk, host, runner, codebase, log, commands, jobs, recommendations, dataDir, ...(cfg.leadContextLimit ? { leadContextLimit: cfg.leadContextLimit } : {}) });
       host.attachApprovals({ pending: () => coordinator!.pendingApprovals(), decide: (id, ok, note) => coordinator!.decideApproval(id, ok, note) });
       coordinator.start();
       coordinator.event("The host started. Check the feature index, the docs and the open questions (read_queue), and carry on with whatever is due.");
       log("info", `lead: ${cfg.billing === "subscription" ? "Claude subscription (claude login)" : "API key"}${cfg.model ? `, model ${cfg.model}` : ""}`);
     }
     const shutdown = async () => {
+      jobs.stop();
       await coordinator?.stop();
       await host.stop();
       store.close();

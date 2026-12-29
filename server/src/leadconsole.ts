@@ -3,7 +3,10 @@
 // sees what the lead will be told. Started with `huddle-host start --lead-console`.
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { CommandCenter } from "./commands.js";
 import { Desk, DeskError, type AskSpec } from "./desk.js";
+import type { BuildQueue } from "./jobs.js";
+import type { Recommendations } from "./recommendations.js";
 
 const HELP = `Lead console (stand-in for the lead, host 0003). Commands:
   ask {"topic":"general","text":"…","options":["Recommended","Other"],"group":"g1","multiSelect":false,"dependsOn":[1]}
@@ -15,10 +18,25 @@ const HELP = `Lead console (stand-in for the lead, host 0003). Commands:
   collide <answerId> <answerId> <note>
   answers                       recent answers with their ids
   queue                         open questions
+  cmd <developer> <command…>    run a named command from huddle.json (or a command line) on a client (host 0004)
+  stop <commandId>              stop it
+  job <command…>                run a build or test in the host's build queue
+  rec <id> accept|reject <reason>   decide a recommended change by hand
   help`;
 
-export function startLeadConsole(desk: Desk, print: (line: string) => void = console.log): void {
+export interface ConsoleExtras {
+  commands?: CommandCenter;
+  jobs?: BuildQueue;
+  recommendations?: Recommendations;
+  dataDir?: string;
+}
+
+export function startLeadConsole(desk: Desk, print: (line: string) => void = console.log, extras: ConsoleExtras = {}): void {
   print(HELP);
+  extras.commands?.on("decided", (d) => print(`[lead] ${d.developer} ${d.decision === "declined" ? "declined" : `approved (${d.decision})`} command ${d.commandId}`));
+  extras.commands?.on("report", (r) => print(`[lead] ${r.developer} reports on command ${r.commandId}: ${r.text}`));
+  extras.commands?.on("outcome", (o) => print(`[lead] ${CommandCenter.describe(o, extras.dataDir ?? ".")}`));
+  extras.recommendations?.on("received", (r) => print(`[lead] recommendation ${r.id} from ${r.developer}: ${r.note} (${r.files.join(", ")}; diff at ${r.diffFile})  → rec ${r.id} accept|reject <reason>`));
   desk.on("answered", (a) => print(`[lead] answer ${a.answerId} to Q${a.questionId} by ${a.by}: ${a.answer}`));
   desk.on("skipped", (s) => print(`[lead] Q${s.questionId} skipped by ${s.developer}: ${s.reason}`));
   desk.on("passed", (p) => print(`[lead] Q${p.questionId} passed on by ${p.developer}${p.reason ? `: ${p.reason}` : ""}`));
@@ -31,6 +49,26 @@ export function startLeadConsole(desk: Desk, print: (line: string) => void = con
   const rl = createInterface({ input: process.stdin });
   rl.on("line", (line) => {
     try {
+      const [word, ...rest] = line.trim().split(/\s+/);
+      if (word === "cmd" && extras.commands) {
+        const [dev, ...cmd] = rest;
+        extras.commands
+          .send({ developer: dev ?? "", command: cmd.join(" "), why: "asked from the lead console", askedBy: "lead" })
+          .then((id) => print(`command ${id} sent`), (e: Error) => print(`error: ${e.message}`));
+        return;
+      }
+      if (word === "stop" && extras.commands) return extras.commands.cancel(Number(rest[0]));
+      if (word === "job" && extras.jobs) {
+        const j = extras.jobs.queue("lead", rest.join(" "));
+        print(`job ${j.jobId} queued`);
+        void j.done.then((r) => print(`[lead] job ${r.jobId} ${r.state === "cancelled" ? "cancelled" : `exit ${r.exitCode}`}:\n${r.tail.split("\n").slice(-10).join("\n")}`));
+        return;
+      }
+      if (word === "rec" && extras.recommendations) {
+        const [id, verdict, ...reason] = rest;
+        extras.recommendations.decide(Number(id), verdict === "accept", reason.join(" ") || verdict || "");
+        return print(`recommendation ${id} ${verdict}ed`);
+      }
       run(desk, line.trim(), print);
     } catch (e) {
       print(e instanceof DeskError || e instanceof SyntaxError ? `error: ${e.message}` : `error: ${(e as Error).stack}`);

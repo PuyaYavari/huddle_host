@@ -3,6 +3,7 @@ import { checkVersion, parseClientMessage, parseHostMessage, PROTOCOL_VERSION } 
 
 const client = { name: "huddle-client", version: "0.1.0" };
 const now = new Date().toISOString();
+const SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 // One valid example of every message type (host 0001 decision 14).
 const clientMessages = [
@@ -33,6 +34,14 @@ const clientMessages = [
   { type: "question.handOn", id: "17", questionId: 5, to: "Puya" },
   { type: "activity.list", id: "18", limit: 20 },
   { type: "approval.decision", id: "19", approvalId: 1, approve: false, note: "not yet" },
+  { type: "command.decision", id: "20", commandId: 1, decision: "declined", reason: "busy" },
+  { type: "command.output", id: "21", commandId: 1, chunk: "BUILD SUCCESSFUL\n" },
+  { type: "command.report", id: "22", commandId: 1, text: "the urn spins" },
+  { type: "command.file", id: "23", commandId: 1, path: "run/logs/latest.log", size: 2, data: "b2s=" },
+  { type: "command.result", id: "24", commandId: 1, exitCode: 0, tail: "done", skipped: [{ path: "x", why: "not there" }], stashed: "the codebase" },
+  { type: "recommendation", id: "25", base: SHA, diff: "diff --git a/x b/x\n", note: "a fix" },
+  { type: "jobs.list", id: "26" },
+  { type: "job.cancel", id: "27", jobId: 2 },
 ];
 
 const answerView = { answerId: 1, questionId: 1, question: "Q?", answer: "Yes", by: "Adrian", at: now };
@@ -63,6 +72,11 @@ const hostMessages = [
   { type: "collision.settled", id: "18", collisionId: 1, outcome: "Yes", how: "agreed" },
   { type: "clarification.reply", id: "21", clarificationId: 1, questionId: 1, question: "Q?", text: "?", reply: "!" },
   { type: "approval", id: "22", approvalId: 1, requestedBy: "lead", what: "git push", why: "share the docs" },
+  { type: "command", id: "23", commandId: 1, name: "run-game", run: "gradlew runClient", cwd: "mod", files: ["run/logs/latest.log"], commit: SHA, why: "try it" },
+  { type: "command.cancel", id: "24", commandId: 1 },
+  { type: "recommendation.outcome", id: "25", recommendationId: 1, accepted: true, reason: "taken", commit: SHA },
+  { type: "jobs", id: "26", replyTo: "a", jobs: [{ id: 1, queuedBy: "builder", what: "test", state: "done", queuedAt: now, exitCode: 0 }] },
+  { type: "ok", id: "27", replyTo: "a", ref: 3 },
   { type: "queue", id: "19", replyTo: "a", questions: [{ id: 1, topic: "general", text: "Q?", state: "held", assignedTo: null, target: null, waitingSince: now, heldOn: [2] }] },
   { type: "activity", id: "20", replyTo: "a", entries: [{ at: now, kind: "answered", developer: "Adrian", questionId: 1, text: "Yes" }] },
 ];

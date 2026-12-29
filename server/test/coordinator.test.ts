@@ -335,3 +335,83 @@ describe("the tool-call log", () => {
     expect(summarize({ text: "x".repeat(300) })).toHaveLength(160);
   });
 });
+
+describe("host 0004 tools", () => {
+  const sent: { to: number; m: Record<string, unknown> }[] = [];
+  let commands: import("../src/commands.js").CommandCenter;
+  let jobs: import("../src/jobs.js").BuildQueue;
+  let recs: import("../src/recommendations.js").Recommendations;
+  let adrian: import("../src/store.js").Developer;
+
+  async function setup() {
+    const { CommandCenter } = await import("../src/commands.js");
+    const { BuildQueue } = await import("../src/jobs.js");
+    const { Recommendations } = await import("../src/recommendations.js");
+    sent.length = 0;
+    const send = (to: number, m: Record<string, unknown>) => (sent.push({ to, m }), true);
+    const dataDir = join(codebase, ".data");
+    commands = new CommandCenter({ store, codebase, dataDir, send });
+    jobs = new BuildQueue({ store, codebase, dataDir });
+    recs = new Recommendations({ store, dataDir, send });
+    const { code } = store.createInvite({ name: "Adrian", role: "developer" }, new Date());
+    const r = store.redeemInvite(code, new Date());
+    if (!r.ok) throw new Error();
+    adrian = r.developer;
+    make({ commands, jobs, recommendations: recs, dataDir });
+  }
+
+  it("the builder asks for a client run; the lead sends it; the builder gets the result", async () => {
+    await setup();
+    let result = "";
+    runner.scripts.builder.push(async (_t, call) => {
+      result = await call("client_command", { command: "run-game", why: "see the urn" });
+    });
+    const sha = "c".repeat(40);
+    runner.scripts.lead.push(async (turn, call) => {
+      const bq = Number(/builder question (\d+)/.exec(turn.prompt)![1]);
+      await call("client_command", { developer: "Adrian", command: "run-game", why: "the builder wants to see the urn", commit: sha, builderQuestionId: bq });
+    });
+    coord.queueBuilder("a/README.md");
+    await until(() => sent.length === 1);
+    const cmd = sent[0]!.m as { commandId: number; commit: string };
+    expect(sent[0]!.to).toBe(adrian.id);
+    expect(cmd.commit).toBe(sha);
+    commands.handle(adrian, { type: "command.decision", id: "1", commandId: cmd.commandId, decision: "once" });
+    commands.handle(adrian, { type: "command.result", id: "2", commandId: cmd.commandId, exitCode: 0, tail: "urn placed", skipped: [] });
+    await until(() => result !== "");
+    expect(result).toContain("ended with exit code 0");
+    expect(result).toContain("urn placed");
+    await until(() => runner.of("lead").length >= 2);
+    expect(runner.of("lead")[1]!.prompt).toContain("The builder has been given this result");
+  });
+
+  it("the builder's build waits in the queue for its result", async () => {
+    await setup();
+    let result = "";
+    runner.scripts.builder.push(async (_t, call) => {
+      result = await call("queue_build", { command: "node -e \"console.log('built')\"" });
+    });
+    coord.queueBuilder("a/README.md");
+    await until(() => result !== "", 10_000);
+    expect(result).toMatch(/Build job 1 .* ended with exit code 0/);
+    expect(result).toContain("built");
+  });
+
+  it("a recommendation goes to the lead, then to the builder, who decides; the sender is told", async () => {
+    await setup();
+    const diff = "diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-a\n+b\n";
+    runner.scripts.lead.push(async (turn, call) => {
+      expect(turn.prompt).toContain("Recommendation 1 from Adrian");
+      await call("review_recommendation", { recommendationId: 1, view: "fits decision 3" });
+    });
+    runner.scripts.builder.push(async (turn, call) => {
+      expect(turn.prompt).toContain("Review recommended code change 1 from Adrian");
+      expect(turn.prompt).toContain("fits decision 3");
+      await call("decide_recommendation", { recommendationId: 1, accepted: true, reason: "taken", commit: "d".repeat(40) });
+    });
+    recs.handle(adrian, { type: "recommendation", id: "1", base: "e".repeat(40), diff, note: "rename" });
+    await until(() => sent.some((s) => s.m.type === "recommendation.outcome"));
+    expect(sent.find((s) => s.m.type === "recommendation.outcome")!.m).toMatchObject({ recommendationId: 1, accepted: true });
+    await until(() => (store.db.prepare("SELECT state FROM builder_queue").get() as { state: string }).state === "done");
+  });
+});

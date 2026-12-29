@@ -17,6 +17,7 @@ import {
 } from "@huddle/protocol";
 import { WebSocket, WebSocketServer } from "ws";
 import { silentLogger, type Logger } from "./log.js";
+import { serveGit } from "./gitserve.js";
 import { isAllowedRemote } from "./net.js";
 import { Desk, DeskError } from "./desk.js";
 import { Store, StoreError, type Developer } from "./store.js";
@@ -44,6 +45,18 @@ export interface HostOptions {
   desk?: Desk;
   /** How often the desk's hand-on sweep runs. */
   sweepMs?: number;
+  /** The codebase folder; when given, its clone is served read-only at /git/root (host 0004 decision 1). */
+  codebase?: string;
+}
+
+/** Message handlers later features plug in (host 0004: commands, recommended changes, build jobs). */
+export interface HostExtension {
+  types: string[];
+  ownerOnly?: string[];
+  /** Returns the reply (default: ok); throwing replies with a conflict error. */
+  handle(developer: Developer, message: ClientMessage): ({ type: HostMessage["type"] } & Record<string, unknown>) | void | undefined;
+  /** A developer signed in (deliver what waited for them). */
+  connected?(developer: Developer): void;
 }
 
 interface Connection {
@@ -70,8 +83,9 @@ export interface HostEvents {
 export class Host extends EventEmitter<HostEvents> {
   private readonly store: Store;
   private readonly log: Logger;
-  private readonly opts: Required<Omit<HostOptions, "store" | "log" | "restore" | "listen" | "desk">>;
+  private readonly opts: Required<Omit<HostOptions, "store" | "log" | "restore" | "listen" | "desk" | "codebase">>;
   readonly desk: Desk | null;
+  private readonly codebase: string | null;
   private sweeper: NodeJS.Timeout | null = null;
   private readonly listenOn: { host: string; port: number }[];
   private readonly restore: (developer: Developer) => Record<string, unknown>;
@@ -93,6 +107,7 @@ export class Host extends EventEmitter<HostEvents> {
     this.listenOn = options.listen;
     this.restore = options.restore ?? (() => ({}));
     this.desk = options.desk ?? null;
+    this.codebase = options.codebase ?? null;
     this.desk?.attach(
       (developerId, message) => {
         const conn = this.online.get(developerId);
@@ -117,7 +132,18 @@ export class Host extends EventEmitter<HostEvents> {
     const bound: { host: string; port: number }[] = [];
     for (const { host, port } of this.listenOn) {
       const server = createServer((req, res) => {
-        // Git serving comes with host 0004; nothing else is served over plain HTTP.
+        // The clone, read-only (host 0004); nothing else is served over plain HTTP.
+        if (this.codebase && isAllowedRemote(req.socket.remoteAddress ?? "")) {
+          const handled = serveGit(req, res, {
+            codebase: this.codebase,
+            authenticate: (token) => {
+              const found = this.store.developerByToken(token);
+              return found && "developer" in found && !found.developer.revoked ? found.developer : null;
+            },
+            log: (m) => this.log("info", m),
+          });
+          if (handled) return;
+        }
         res.writeHead(404).end();
       });
       server.on("upgrade", (req, socket, head) => this.upgrade(req, socket, head));
@@ -173,6 +199,23 @@ export class Host extends EventEmitter<HostEvents> {
   }
 
   private approvals: ApprovalHandler | null = null;
+  private extensions: HostExtension[] = [];
+
+  use(extension: HostExtension): void {
+    this.extensions.push(extension);
+  }
+
+  /** Sends to one developer if they're connected; false otherwise. */
+  sendTo(developerId: number, message: WithoutId<HostMessage>): boolean {
+    const conn = this.online.get(developerId);
+    if (!conn || conn.ws.readyState !== WebSocket.OPEN) return false;
+    this.send(conn, message);
+    return true;
+  }
+
+  isOnline(developerId: number): boolean {
+    return this.online.has(developerId);
+  }
 
   attachApprovals(handler: ApprovalHandler): void {
     this.approvals = handler;
@@ -306,8 +349,23 @@ export class Host extends EventEmitter<HostEvents> {
           return this.reject(conn, m.id, "conflict", (e as Error).message);
         }
       }
-      default:
+      default: {
+        const ext = this.extensions.find((e) => e.types.includes(m.type));
+        if (ext) return this.extensionMessage(conn, ext, m);
         return this.deskMessage(conn, m);
+      }
+    }
+  }
+
+  private extensionMessage(conn: Connection, ext: HostExtension, m: ClientMessage): void {
+    if (ext.ownerOnly?.includes(m.type) && !this.ownerOnly(conn, m.id)) return;
+    try {
+      const reply = ext.handle(conn.developer!, m);
+      // Output chunks stream without replies; files are acknowledged, so a client sends them one at a time.
+      if (m.type === "command.output") return;
+      this.send(conn, reply ? { ...reply, replyTo: m.id } as WithoutId<HostMessage> : { type: "ok", replyTo: m.id });
+    } catch (e) {
+      this.reject(conn, m.id, "conflict", (e as Error).message);
     }
   }
 
@@ -426,6 +484,7 @@ export class Host extends EventEmitter<HostEvents> {
     this.broadcastStatus(conn);
     // Their open batch, collisions waiting on them, the lead's replies, the waiting count (decision 8).
     this.desk?.connected(developer);
+    for (const ext of this.extensions) ext.connected?.(developer);
     if (developer.role === "owner" && this.approvals) {
       for (const a of this.approvals.pending()) this.send(conn, { type: "approval", ...a });
     }

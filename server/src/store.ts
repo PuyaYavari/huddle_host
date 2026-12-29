@@ -197,6 +197,51 @@ const MIGRATIONS: string[] = [
      requested_at TEXT NOT NULL,
      decided_at TEXT
    );`,
+  // 5: commands to clients, the build queue, recommendation outcomes still to deliver (host 0004).
+  `CREATE TABLE commands (
+     id INTEGER PRIMARY KEY,
+     developer_id INTEGER NOT NULL REFERENCES developers(id),
+     name TEXT,
+     run TEXT NOT NULL,
+     cwd TEXT,
+     files TEXT NOT NULL,
+     commit_hash TEXT NOT NULL,
+     why TEXT NOT NULL,
+     asked_by TEXT NOT NULL,
+     builder_request INTEGER,
+     state TEXT NOT NULL CHECK (state IN ('sent', 'running', 'done', 'declined', 'cancelled', 'lost')),
+     decision TEXT,
+     reason TEXT,
+     sent_at TEXT NOT NULL,
+     started_at TEXT,
+     ended_at TEXT,
+     exit_code INTEGER,
+     tail TEXT,
+     files_received TEXT,
+     stashed TEXT,
+     error TEXT
+   );
+   CREATE TABLE command_reports (
+     id INTEGER PRIMARY KEY,
+     command_id INTEGER NOT NULL REFERENCES commands(id),
+     text TEXT NOT NULL,
+     at TEXT NOT NULL
+   );
+   CREATE TABLE build_jobs (
+     id INTEGER PRIMARY KEY,
+     queued_by TEXT NOT NULL CHECK (queued_by IN ('lead', 'builder')),
+     what TEXT NOT NULL,
+     run TEXT NOT NULL,
+     cwd TEXT,
+     state TEXT NOT NULL CHECK (state IN ('waiting', 'running', 'done', 'cancelled')),
+     queued_at TEXT NOT NULL,
+     started_at TEXT,
+     ended_at TEXT,
+     exit_code INTEGER,
+     tail TEXT,
+     cancelled_by TEXT
+   );
+   ALTER TABLE recommendations ADD COLUMN outcome_delivered INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;

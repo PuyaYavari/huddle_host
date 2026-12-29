@@ -1,0 +1,223 @@
+// Commands to clients (host 0004, product decisions 5-6 and 19): the host sends a command with
+// the exact commit to fetch; the developer approves it; output streams back; the result, the
+// declared files and the developer's reports come back and are kept. Every command is logged.
+import { EventEmitter } from "node:events";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join, normalize } from "node:path";
+import type { ClientMessage } from "@huddle/protocol";
+import { git } from "./git.js";
+import type { HostExtension } from "./host.js";
+import { silentLogger, type Logger } from "./log.js";
+import { resolveCommand } from "./shared.js";
+import type { Developer, Store } from "./store.js";
+
+export interface CommandOutcome {
+  commandId: number;
+  developer: string;
+  what: string;
+  state: "done" | "declined" | "cancelled";
+  exitCode: number | null;
+  tail: string;
+  files: string[];
+  skipped: { path: string; why: string }[];
+  reason?: string;
+  stashed?: string;
+  error?: string;
+  builderRequest: number | null;
+  askedBy: string;
+}
+
+export interface CommandEvents {
+  outcome: [outcome: CommandOutcome];
+  report: [info: { commandId: number; developer: string; what: string; text: string }];
+  decided: [info: { commandId: number; developer: string; what: string; decision: string }];
+}
+
+export interface CommandCenterOptions {
+  store: Store;
+  codebase: string;
+  dataDir: string;
+  send: (developerId: number, message: Record<string, unknown> & { type: string }) => boolean;
+  log?: Logger;
+  now?: () => Date;
+}
+
+type Row = Record<string, unknown>;
+
+export class CommandCenter extends EventEmitter<CommandEvents> implements HostExtension {
+  readonly types = ["command.decision", "command.output", "command.report", "command.file", "command.result"];
+  private readonly store: Store;
+  private readonly codebase: string;
+  private readonly dataDir: string;
+  private readonly sendTo: CommandCenterOptions["send"];
+  private readonly log: Logger;
+  private readonly now: () => Date;
+
+  constructor(opts: CommandCenterOptions) {
+    super();
+    this.store = opts.store;
+    this.codebase = opts.codebase;
+    this.dataDir = opts.dataDir;
+    this.sendTo = opts.send;
+    this.log = opts.log ?? silentLogger;
+    this.now = opts.now ?? (() => new Date());
+    // Commands that were under way when the host stopped: a late result is still taken.
+    this.store.db.prepare("UPDATE commands SET state = 'lost' WHERE state IN ('sent', 'running')").run();
+  }
+
+  private get db() {
+    return this.store.db;
+  }
+
+  private iso(): string {
+    return this.now().toISOString();
+  }
+
+  /** Sends a command to a connected developer; resolves the commit to the host's HEAD if not given. */
+  async send(spec: { developer: string; command: string; why: string; askedBy: "lead" | "builder" | "owner"; commit?: string; builderRequest?: number }): Promise<number> {
+    const dev = this.store.developerByName(spec.developer);
+    if (!dev || dev.revoked) throw new Error(`no developer named ${spec.developer}`);
+    const cmd = resolveCommand(this.codebase, spec.command);
+    let commit = spec.commit;
+    if (!commit) {
+      const head = await git(this.codebase, ["rev-parse", "HEAD"]);
+      if (head.code !== 0) throw new Error(`can't read the host's commit: ${head.out}`);
+      commit = head.out.trim();
+    }
+    if (!/^[0-9a-f]{40}$/.test(commit)) {
+      const full = await git(this.codebase, ["rev-parse", "--verify", `${commit}^{commit}`]);
+      if (full.code !== 0) throw new Error(`unknown commit ${commit}`);
+      commit = full.out.trim();
+    }
+    const res = this.db
+      .prepare(
+        `INSERT INTO commands (developer_id, name, run, cwd, files, commit_hash, why, asked_by, builder_request, state, sent_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?)`,
+      )
+      .run(dev.id, cmd.name ?? null, cmd.run, cmd.cwd ?? null, JSON.stringify(cmd.files ?? []), commit, spec.why, spec.askedBy, spec.builderRequest ?? null, this.iso());
+    const id = Number(res.lastInsertRowid);
+    const sent = this.sendTo(dev.id, {
+      type: "command",
+      commandId: id,
+      ...(cmd.name ? { name: cmd.name } : {}),
+      run: cmd.run,
+      ...(cmd.cwd ? { cwd: cmd.cwd } : {}),
+      files: cmd.files ?? [],
+      commit,
+      why: spec.why,
+    });
+    if (!sent) {
+      this.db.prepare("UPDATE commands SET state = 'lost', error = 'not connected' WHERE id = ?").run(id);
+      throw new Error(`${dev.name} isn't connected`);
+    }
+    this.log("info", `command ${id} to ${dev.name}: ${cmd.name ?? cmd.run} at ${commit.slice(0, 7)} (${spec.askedBy}: ${spec.why.slice(0, 80)})`);
+    return id;
+  }
+
+  cancel(commandId: number): void {
+    const r = this.row(commandId);
+    if (r.state !== "sent" && r.state !== "running") throw new Error(`command ${commandId} isn't running (${String(r.state)})`);
+    this.sendTo(Number(r.developer_id), { type: "command.cancel", commandId });
+    this.log("info", `command ${commandId} cancel sent`);
+  }
+
+  list(limit = 20): Row[] {
+    return this.db.prepare("SELECT id, developer_id, name, run, state, exit_code, sent_at FROM commands ORDER BY id DESC LIMIT ?").all(limit) as Row[];
+  }
+
+  private row(commandId: number): Row {
+    const r = this.db.prepare("SELECT * FROM commands WHERE id = ?").get(commandId) as Row | undefined;
+    if (!r) throw new Error(`no command ${commandId}`);
+    return r;
+  }
+
+  private folder(commandId: number): string {
+    const dir = join(this.dataDir, "commands", String(commandId));
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  private what(r: Row): string {
+    return String(r.name ?? r.run);
+  }
+
+  handle(developer: Developer, m: ClientMessage): void {
+    if (!("commandId" in m)) return;
+    const r = this.row(m.commandId);
+    if (Number(r.developer_id) !== developer.id) throw new Error(`command ${m.commandId} wasn't sent to you`);
+    switch (m.type) {
+      case "command.decision": {
+        const declined = m.decision === "declined";
+        this.db.prepare("UPDATE commands SET decision = ?, reason = ?, state = ?, started_at = ? WHERE id = ?").run(m.decision, m.reason ?? null, declined ? "declined" : "running", declined ? null : this.iso(), m.commandId);
+        this.log("info", `command ${m.commandId}: ${developer.name} ${declined ? `declined${m.reason ? ` (${m.reason})` : ""}` : `approved (${m.decision})`}`);
+        this.emit("decided", { commandId: m.commandId, developer: developer.name, what: this.what(r), decision: m.decision });
+        if (declined) this.finish(r, developer, { state: "declined", exitCode: null, tail: "", files: [], skipped: [], ...(m.reason ? { reason: m.reason } : {}) });
+        return;
+      }
+      case "command.output":
+        appendFileSync(join(this.folder(m.commandId), "output.log"), m.chunk);
+        return;
+      case "command.report":
+        this.db.prepare("INSERT INTO command_reports (command_id, text, at) VALUES (?, ?, ?)").run(m.commandId, m.text, this.iso());
+        this.log("info", `command ${m.commandId}: ${developer.name} reports: ${m.text.slice(0, 120)}`);
+        this.emit("report", { commandId: m.commandId, developer: developer.name, what: this.what(r), text: m.text });
+        return;
+      case "command.file": {
+        const safe = normalize(m.path).replace(/^(\.\.[\\/])+/, "").replace(/^[\\/]+/, "").replace(/:/g, "_");
+        const target = join(this.folder(m.commandId), "files", safe);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, Buffer.from(m.data, "base64"));
+        const got = JSON.parse(String(r.files_received ?? "[]")) as string[];
+        got.push(target);
+        this.db.prepare("UPDATE commands SET files_received = ? WHERE id = ?").run(JSON.stringify(got), m.commandId);
+        return;
+      }
+      case "command.result": {
+        const files = JSON.parse(String(r.files_received ?? "[]")) as string[];
+        const cancelled = m.error === "cancelled";
+        this.finish(r, developer, {
+          state: cancelled ? "cancelled" : "done",
+          exitCode: m.exitCode,
+          tail: m.tail,
+          files,
+          skipped: m.skipped,
+          ...(m.stashed ? { stashed: m.stashed } : {}),
+          ...(m.error ? { error: m.error } : {}),
+        });
+        return;
+      }
+    }
+  }
+
+  private finish(r: Row, developer: Developer, o: Omit<CommandOutcome, "commandId" | "developer" | "what" | "builderRequest" | "askedBy">): void {
+    const id = Number(r.id);
+    this.db
+      .prepare("UPDATE commands SET state = ?, ended_at = ?, exit_code = ?, tail = ?, stashed = ?, error = ? WHERE id = ?")
+      .run(o.state, this.iso(), o.exitCode, o.tail, o.stashed ?? null, o.error ?? null, id);
+    if (o.state !== "declined") this.log("info", `command ${id} ended: exit ${o.exitCode ?? "-"}${o.error ? `, ${o.error}` : ""}; ${o.files.length} file(s)`);
+    this.emit("outcome", {
+      commandId: id,
+      developer: developer.name,
+      what: this.what(r),
+      builderRequest: r.builder_request == null ? null : Number(r.builder_request),
+      askedBy: String(r.asked_by),
+      ...o,
+    });
+  }
+
+  /** The outcome in words, for the lead or the builder. */
+  static describe(o: CommandOutcome, outputDir: string): string {
+    if (o.state === "declined") return `${o.developer} declined command ${o.commandId} (${o.what})${o.reason ? `: ${o.reason}` : ""}.`;
+    const tail = o.tail.split(/\r?\n/).slice(-40).join("\n");
+    return [
+      `Command ${o.commandId} (${o.what}) on ${o.developer}'s machine ${o.state === "cancelled" ? "was cancelled" : `ended with exit code ${o.exitCode ?? "none"}`}${o.error && o.state !== "cancelled" ? ` (${o.error})` : ""}.`,
+      o.stashed ? `Their local changes were put aside first: ${o.stashed}.` : "",
+      o.files.length ? `Files received: ${o.files.join(", ")}` : "",
+      o.skipped.length ? `Not sent: ${o.skipped.map((s) => `${s.path} (${s.why})`).join(", ")}` : "",
+      `Full output: ${join(outputDir, "commands", String(o.commandId), "output.log")}`,
+      `Last lines:\n${tail}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+}

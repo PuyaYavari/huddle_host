@@ -65,7 +65,28 @@ None.
 - Manual: Adrian runs `run-game` on PuyaCraft from his machine through Huddle.
 
 ## Implementation notes
-Not built yet.
+Built 2026-12-29, with client 0003. Protocol 1.4.
+- **Git (`gitserve.ts`):** git's smart HTTP on the host's port, fetch only (`git upload-pack --stateless-rpc`; receive-pack gets 403). Login is the client's token, as `Authorization: Bearer` or as the Basic password; a revoked or replaced token gets 401. The URL `/git/root` serves the codebase and `/git/root/<path>` a repository inside it, such as a submodule. `uploadpack.allowAnySHA1InWant` is on, so an exact commit can be fetched even when it isn't a branch tip.
+- **Commands (`commands.ts`, `CommandCenter`):** `send` resolves a named command from `huddle.json` (`commands.<name>.run`, `cwd`, `files`), or takes the text as a one-off. It adds the host's HEAD commit (or a given one) and sends `command` to a connected developer. The host keeps the decision, output (appended to `<data>/commands/<id>/output.log`), reports, files (`<data>/commands/<id>/files/`) and the result. Commands that were under way when the host stopped are marked lost, but a late result is still taken.
+- **Build queue (`jobs.ts`, `BuildQueue`):** jobs run one at a time in the host's clone with the shell; the log goes to `<data>/jobs/<id>.log` and the last 200 lines are kept. Cancelling kills the process tree (`taskkill /T` on Windows). Jobs that were waiting or running when the host stopped are cancelled. The owner gets `jobs.list` / `job.cancel`.
+- **Recommended changes (`recommendations.ts`):** `recommendation` is stored and its diff saved to `<data>/recommendations/<id>.diff`; binary parts are refused. The outcome is sent to the sender now, or when they next connect.
+- **Tools (host 0003 decision 13):**
+  - Lead: `client_command` (returns at once; the result and the developer's reports come as events), `cancel_command`, `queue_build` (result as an event), `review_recommendation` (queues a builder run that reviews the change).
+  - Builder: `client_command` (asks the lead, who picks the developer; waits for the result), `queue_build` (waits), `decide_recommendation`.
+  - The builder's instructions now say to build and test through `queue_build`.
+- **Host extensions:** `Host.use()` plugs in message handlers (the three classes above), `sendTo` / `isOnline`, and git serving when `codebase` is given. `command.output` gets no reply; everything else gets `ok` (a recommendation's `ok` carries its id as `ref`).
+- **Lead console:** `cmd <developer> <command>`, `stop <id>`, `job <command>`, `rec <id> accept|reject <reason>`, for trying things without Claude.
+- **`huddle.json` as built:** `commands` (name → `{run, cwd?, files?}` or just the text), `handOnMinutes`, `ageLimitMinutes`. `buildersPerFeature` isn't read; there's one builder at a time (host 0003 decision 2).
+- Store migration 5: commands, command_reports, build_jobs, `recommendations.outcome_delivered`.
+- **Tests:** `host0004.test.ts` (10):
+  - git clone with a token, exact-commit fetch, submodule, push refused, refused tokens and paths;
+  - commands with a scripted client: decision, output, report, file, result, decline, wrong developer, cancel;
+  - build queue: order, owner list/cancel, cancelling a running job, named commands;
+  - recommendations: received, outcome now and on reconnect, binary refused.
+
+  Also 3 coordinator tests for the new tools and protocol round-trips.
+- **End-to-end (2026-12-29):** the real host CLI with the client's real `Session` and `GitWorkspace` on a sample codebase with a submodule. A named command fetched the code (and the submodule from the host), ran in `mod/` and sent its file back. A recommended change covering a submodule file and a new root file arrived as one diff, and the rejection reached the client. The next command stashed the local changes in the codebase and in `mod`, the allow-list kept the named command, and a build job ran. It found one bug: the first command on a fresh clone reported a stash (fixed).
+- **Not done yet:** the manual try in the Testing list (Adrian runs `run-game` on PuyaCraft from his machine). PuyaCraft has no `huddle.json` yet.
 
 ## Commits
 | Commit | Date | Release | Change |

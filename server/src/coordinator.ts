@@ -4,6 +4,9 @@
 // confirms its feature. Usage limits pause the host until they reset.
 import { z } from "zod";
 import type { AgentRunner, Role, ToolDef, Turn, TurnResult } from "./agent.js";
+import { CommandCenter } from "./commands.js";
+import type { BuildQueue, JobResult } from "./jobs.js";
+import type { Recommendations } from "./recommendations.js";
 import type { Desk, Option } from "./desk.js";
 import { commitOwn, pullIfTracking } from "./git.js";
 import type { Host } from "./host.js";
@@ -25,6 +28,11 @@ export interface CoordinatorOptions {
   /** When a limit gives no reset time, try again after this long. */
   limitRetryMs?: number;
   now?: () => Date;
+  /** Host 0004: commands to clients, the build queue, recommended changes, and where their files go. */
+  commands?: CommandCenter;
+  jobs?: BuildQueue;
+  recommendations?: Recommendations;
+  dataDir?: string;
 }
 
 type Row = Record<string, unknown>;
@@ -46,6 +54,10 @@ export class Coordinator {
   private readonly leadContextLimit: number;
   private readonly limitRetryMs: number;
   private readonly now: () => Date;
+  private readonly commands: CommandCenter | null;
+  private readonly jobs: BuildQueue | null;
+  private readonly recs: Recommendations | null;
+  private readonly dataDir: string;
 
   private events: string[] = [];
   private timer: NodeJS.Timeout | null = null;
@@ -72,6 +84,10 @@ export class Coordinator {
     this.leadContextLimit = opts.leadContextLimit ?? 200_000;
     this.limitRetryMs = opts.limitRetryMs ?? 15 * 60_000;
     this.now = opts.now ?? (() => new Date());
+    this.commands = opts.commands ?? null;
+    this.jobs = opts.jobs ?? null;
+    this.recs = opts.recommendations ?? null;
+    this.dataDir = opts.dataDir ?? ".";
   }
 
   private get db() {
@@ -85,6 +101,17 @@ export class Coordinator {
   // ---- lifecycle ----------------------------------------------------------------
 
   start(): void {
+    this.commands?.on("outcome", (o) => {
+      const text = CommandCenter.describe(o, this.dataDir);
+      if (o.builderRequest !== null) this.answerBuilderQuestion(o.builderRequest, text, `client command ${o.commandId}`);
+      this.event(text + (o.builderRequest !== null ? "\n(The builder has been given this result.)" : ""));
+    });
+    this.commands?.on("report", (r) => this.event(`${r.developer} reports while running command ${r.commandId} (${r.what}): "${r.text}"`));
+    this.recs?.on("received", (r) =>
+      this.event(
+        `Recommendation ${r.id} from ${r.developer}: "${r.note}". It changes ${r.files.join(", ")} against ${r.base.slice(0, 7)}; the diff is at ${r.diffFile}. Read it, check it against the decisions in the docs, then give your view with review_recommendation: the builder decides (it owns the code). Ask ${r.developer} first if something is unclear.`,
+      ),
+    );
     const d = this.desk;
     d.on("answered", (a) => this.event(`${a.by} answered Q${a.questionId} "${a.question}": ${a.answer} (answer ${a.answerId}). Check it against linked answers and the docs; write it into the docs.`));
     d.on("review", (q) => this.event(`Q${q}'s linked questions are answered: review it, then release_question (optionally rewritten) or drop_question.`));
@@ -203,6 +230,16 @@ export class Coordinator {
     const id = Number(next.id);
     this.db.prepare("UPDATE builder_queue SET state = 'building', started_at = ? WHERE id = ?").run(this.iso(), id);
     const note = next.note ? `\nThe lead's note: ${String(next.note)}` : "";
+    const rec = /^recommendation:(\d+)$/.exec(String(next.feature));
+    if (rec && this.recs) {
+      const r = this.recs.info(Number(rec[1]));
+      this.recs.reviewing(r.id);
+      this.runBuilder(
+        id,
+        `Review recommended code change ${r.id} from ${r.developer}: "${r.note}". It's a diff against commit ${r.base} (files: ${r.files.join(", ")}), saved at ${r.diffFile}.\nThe lead's view: ${String(next.note ?? "(none)")}\nYou own the code: decide whether to take it. If you take it, apply it on the right branch (\`git apply --3way\` or by hand, in your own words where needed), run the tests, and commit_code crediting ${r.developer} in the message. Then call decide_recommendation (accepted with the commit, or rejected with the reason; ${r.developer} is told) and end your run. Questions for ${r.developer} go through ask_lead.`,
+      );
+      return;
+    }
     this.runBuilder(
       id,
       `Build the agreed project feature documented at ${String(next.feature)}, end to end, following the codebase's CLAUDE.md (branches, tests, commits).${note}\nStart by reading the feature document and the project's CLAUDE.md.`,
@@ -221,9 +258,14 @@ export class Coordinator {
         this.pause(result.limit.reason, result.limit.resetsAt);
         return; // stays "building"; resumed after the pause
       }
-      const done = this.confirmed.has(builderId);
+      const recId = /^recommendation:(\d+)$/.exec(feature)?.[1];
+      const done = recId && this.recs ? ["accepted", "rejected"].includes(this.recs.info(Number(recId)).state) : this.confirmed.has(builderId);
       this.db.prepare("UPDATE builder_queue SET state = ?, ended_at = ? WHERE id = ?").run(done ? "done" : "stopped", this.iso(), builderId);
       if (sessionRow) this.db.prepare("UPDATE sessions SET ended_at = ?, end_reason = ? WHERE id = ?").run(this.iso(), done ? "confirmed" : (result.error ?? "ended"), sessionRow.id);
+      if (recId) {
+        if (!done) this.event(`The builder stopped before deciding recommendation ${recId} (${result.error ?? "it ended its run"}). Its last words: ${result.text.slice(0, 500) || "(none)"}.`);
+        return;
+      }
       this.event(
         done
           ? `The builder for ${feature} finished: confirmed. Update the docs (status, what was built, commits) per the codebase's rules.`
@@ -233,6 +275,18 @@ export class Coordinator {
       this.builderRunning = null;
       this.maybeStartBuilder();
     });
+  }
+
+  /** Gives a waiting builder its answer (from the lead, or a client command's result). */
+  private answerBuilderQuestion(id: number, answer: string, handling: string, questionId?: number): boolean {
+    const r = this.db.prepare("SELECT answer FROM builder_questions WHERE id = ?").get(id) as Row | undefined;
+    if (!r) throw new Error(`no builder question ${id}`);
+    if (r.answer != null) throw new Error(`builder question ${id} is already answered`);
+    this.db.prepare("UPDATE builder_questions SET answer = ?, handling = ?, question_id = ?, answered_at = ? WHERE id = ?").run(answer, handling, questionId ?? null, this.iso(), id);
+    const w = this.builderAnswers.get(id);
+    this.builderAnswers.delete(id);
+    w?.resolve(answer);
+    return Boolean(w);
   }
 
   // ---- usage limits (product decision 25) -------------------------------------------
@@ -466,17 +520,10 @@ export class Coordinator {
         name: "answer_builder",
         description: "Reply to the builder's question (it waits). Say how you handled it: answered from the docs, after clarifying, or with a developer's answer (give the question id).",
         schema: { builderQuestionId: z.number().int(), answer: z.string(), handling: z.string(), questionId: z.number().int().optional() },
-        handler: async (a) => {
-          const id = Number(a.builderQuestionId);
-          const r = this.db.prepare("SELECT answer FROM builder_questions WHERE id = ?").get(id) as Row | undefined;
-          if (!r) throw new Error(`no builder question ${id}`);
-          if (r.answer != null) throw new Error(`builder question ${id} is already answered`);
-          this.db.prepare("UPDATE builder_questions SET answer = ?, handling = ?, question_id = ?, answered_at = ? WHERE id = ?").run(String(a.answer), String(a.handling), a.questionId ? Number(a.questionId) : null, this.iso(), id);
-          const w = this.builderAnswers.get(id);
-          this.builderAnswers.delete(id);
-          w?.resolve(String(a.answer));
-          return w ? "sent to the builder" : "recorded (the builder isn't waiting on it any more)";
-        },
+        handler: async (a) =>
+          this.answerBuilderQuestion(Number(a.builderQuestionId), String(a.answer), String(a.handling), a.questionId ? Number(a.questionId) : undefined)
+            ? "sent to the builder"
+            : "recorded (the builder isn't waiting on it any more)",
       },
       {
         name: "build_feedback",
@@ -492,6 +539,7 @@ export class Coordinator {
           return a.confirmed ? "the builder is told it's confirmed and ends" : "the builder is told what to fix";
         },
       },
+      ...this.leadCommandTools(),
       this.approvalTool("lead"),
       {
         name: "commit_docs",
@@ -539,6 +587,7 @@ export class Coordinator {
           return r.confirmed ? `Confirmed by the developer (${r.notes}). Your work on ${feature} is done: end your run.` : `Not yet: ${r.notes}\nFix it, test, commit and report_done again.`;
         },
       },
+      ...this.builderCommandTools(builderId, feature),
       this.approvalTool("builder"),
       {
         name: "commit_code",
@@ -548,6 +597,123 @@ export class Coordinator {
         handler: (a) => this.commit("builder", a),
       },
     ];
+  }
+
+  /** Host 0004 tools for the lead: client commands, the build queue, recommended changes. */
+  private leadCommandTools(): ToolDef[] {
+    const tools: ToolDef[] = [];
+    const commands = this.commands;
+    if (commands) {
+      tools.push(
+        {
+          name: "client_command",
+          description:
+            "Have a developer run something in their clone of the host's codebase: a named command from huddle.json (e.g. \"run-game\") or a one-off command line. Their client first fetches and checks out `commit` (default: the host's HEAD), and they approve it. Returns at once; the result (exit code, last lines, declared files) comes as an event, and so do their reports while it runs. For the builder's request, pass builderQuestionId: the builder gets the result.",
+          schema: { developer: z.string(), command: z.string(), why: z.string(), commit: z.string().optional(), builderQuestionId: z.number().int().optional() },
+          handler: async (a) => {
+            const id = await commands.send({
+              developer: String(a.developer),
+              command: String(a.command),
+              why: String(a.why),
+              askedBy: a.builderQuestionId ? "builder" : "lead",
+              ...(a.commit ? { commit: String(a.commit) } : {}),
+              ...(a.builderQuestionId ? { builderRequest: Number(a.builderQuestionId) } : {}),
+            });
+            return `command ${id} sent to ${a.developer}; the result comes as an event`;
+          },
+        },
+        {
+          name: "cancel_command",
+          description: "Stop a command running on a developer's machine.",
+          schema: { commandId: z.number().int() },
+          handler: async (a) => {
+            commands.cancel(Number(a.commandId));
+            return "cancel sent";
+          },
+        },
+      );
+    }
+    const jobs = this.jobs;
+    if (jobs) {
+      tools.push({
+        name: "queue_build",
+        description: "Run a build or test on the host, in the build queue (one at a time): a named command from huddle.json or a command line, in the host's clone. Returns at once; the result comes as an event.",
+        schema: { command: z.string(), why: z.string() },
+        handler: async (a) => {
+          const j = jobs.queue("lead", String(a.command));
+          void j.done.then((r) => this.event(this.describeJob(r)));
+          return `job ${j.jobId} queued${j.position ? ` (${j.position} ahead)` : ""}; the result comes as an event`;
+        },
+      });
+    }
+    const recs = this.recs;
+    if (recs) {
+      tools.push({
+        name: "review_recommendation",
+        description: "Pass a recommended code change to the builder with your view (decisions it touches, anything the sender clarified). The builder decides and the sender is told; it runs when the builder is free.",
+        schema: { recommendationId: z.number().int(), view: z.string() },
+        handler: async (a) => {
+          const r = recs.info(Number(a.recommendationId));
+          if (r.state === "accepted" || r.state === "rejected") throw new Error(`recommendation ${r.id} was already ${r.state}`);
+          const id = this.queueBuilder(`recommendation:${r.id}`, String(a.view));
+          return `recommendation ${r.id} queued for the builder (builder ${id})`;
+        },
+      });
+    }
+    return tools;
+  }
+
+  /** Host 0004 tools for the builder. */
+  private builderCommandTools(builderId: number, feature: string): ToolDef[] {
+    const tools: ToolDef[] = [];
+    if (this.commands) {
+      tools.push({
+        name: "client_command",
+        description:
+          "Ask for something to be run on a developer's machine (e.g. a named command from huddle.json such as \"run-game\", to see the feature working there). The lead picks who. Waits for the result: exit code, last lines, declared files.",
+        schema: { command: z.string(), why: z.string(), commit: z.string().optional() },
+        handler: async (a) => {
+          const res = this.db
+            .prepare("INSERT INTO builder_questions (builder_id, text, asked_at) VALUES (?, ?, ?)")
+            .run(builderId, `client command: ${String(a.command)} (${String(a.why)})`, this.iso());
+          const id = Number(res.lastInsertRowid);
+          const answer = new Promise<string>((resolve) => this.builderAnswers.set(id, { resolve }));
+          this.event(
+            `The builder of ${feature} asks for a client run (builder question ${id}): \`${String(a.command)}\`${a.commit ? ` at ${String(a.commit)}` : ""}. Why: ${String(a.why)}. Pick a connected developer and call client_command with builderQuestionId ${id}${a.commit ? ` and commit ${String(a.commit)}` : ""}; if nobody can, tell the builder with answer_builder.`,
+          );
+          return answer;
+        },
+      });
+    }
+    const jobs = this.jobs;
+    if (jobs) {
+      tools.push({
+        name: "queue_build",
+        description: "Run a build or test on the host through the build queue (one at a time, so builds never overlap): a named command from huddle.json or a command line. Waits for the result.",
+        schema: { command: z.string() },
+        handler: async (a) => this.describeJob(await jobs.queue("builder", String(a.command)).done),
+      });
+    }
+    const recs = this.recs;
+    if (recs) {
+      tools.push({
+        name: "decide_recommendation",
+        description: "Accept (with the commit that applied it) or reject (with the reason) a recommended code change; the sender is told.",
+        schema: { recommendationId: z.number().int(), accepted: z.boolean(), reason: z.string(), commit: z.string().optional() },
+        handler: async (a) => {
+          recs.decide(Number(a.recommendationId), Boolean(a.accepted), String(a.reason), a.commit ? String(a.commit) : undefined);
+          const r = recs.info(Number(a.recommendationId));
+          this.event(`The builder ${a.accepted ? "accepted" : "rejected"} recommendation ${r.id} from ${r.developer}: ${String(a.reason)}${a.commit ? ` (commit ${String(a.commit)})` : ""}. Write it into the docs if it touches a decision.`);
+          return `${r.developer} is told. End your run.`;
+        },
+      });
+    }
+    return tools;
+  }
+
+  private describeJob(r: JobResult): string {
+    const tail = r.tail.split(/\r?\n/).slice(-60).join("\n");
+    return `Build job ${r.jobId} (${r.what}) ${r.state === "cancelled" ? "was cancelled" : `ended with exit code ${r.exitCode}`}. Full log: ${r.log}\nLast lines:\n${tail}`;
   }
 
   private approvalTool(role: Role): ToolDef {
@@ -601,7 +767,8 @@ Several developers work on this codebase through Huddle: they answer question ba
 - Write every decision into the feature documents as answers arrive: the decision, why, who answered and when. Commit with \`commit_docs\` after a batch of answers is written.
 - Check each new answer against the answers it's linked to and the decisions in the docs; on a contradiction, \`mark_collision\` naming both answers.
 - When a project feature is agreed, start its builder with \`start_builder\`. Answer the builder's questions with \`answer_builder\`: from the docs if they say; clarify with it if unclear; else ask the developers (whoever gave the related answers). A question that would change an agreed doc goes to the people who decided it before you answer.
-- When the builder reports done, ask a developer to try it and confirm (an \`ask\` question), then \`build_feedback\`.
+- When the builder reports done, ask a developer to try it and confirm (an \`ask\` question), then \`build_feedback\`. To have it run on their machine first, use \`client_command\` (e.g. a named command from huddle.json such as run-game); the result and what they report come as events.
+- Recommended code changes from developers come as events: check them against the docs and pass them on with \`review_recommendation\`.
 - Outward steps the CLAUDE.md doesn't hand over (pushes, releases, accounts, secrets) need \`request_approval\` first; the decision comes later as an event.
 - Keep turns short. When there is nothing to do, end your turn.
 `;
@@ -612,7 +779,8 @@ You build one agreed project feature on the host machine, in the host's clone, f
 
 - You own the code: everything but the Markdown docs. You can't edit docs; send what changed with \`report_progress\` and the lead writes it.
 - Anything unclear or missing in the feature document: \`ask_lead\` and wait. If building it needs to differ from the agreed document, ask the lead before doing it.
-- Run the tests yourself. Commit with \`commit_code\` (never git commit/push in Bash).
+- Run builds and tests with \`queue_build\` (the host's build queue, so builds never overlap); quick checks that build nothing can use Bash. Commit with \`commit_code\` (never git commit/push in Bash).
+- To see the feature on a developer's machine, use \`client_command\`.
 - When the feature is built and tested: \`report_done\` with what was built and how a developer can try it; it waits for a developer's feedback. Fix what comes back and report again; when you're told it's confirmed, end your run.
 - Outward steps the CLAUDE.md doesn't hand over need \`request_approval\`.
 `;

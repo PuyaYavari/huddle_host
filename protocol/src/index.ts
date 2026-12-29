@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 /** "major.minor". A different major refuses the connection; a newer minor only adds. */
-export const PROTOCOL_VERSION = "1.3";
+export const PROTOCOL_VERSION = "1.4";
 
 /** The host checks a client's version when it says hello or joins (decision 7). */
 export function checkVersion(
@@ -217,6 +217,66 @@ export const ApprovalDecision = z.object({
 
 export const QueueList = z.object({ type: z.literal("queue.list"), id });
 
+// ---- commands, recommended changes, build jobs: client side (host 0004, client 0003) ----
+
+export const TAIL_LINES = 200; // host 0004 decision 6
+export const FILE_MAX = 10 * 1024 * 1024; // host 0004 decision 6
+export const DIFF_MAX = 1024 * 1024; // a recommended change (host 0003 decision 6)
+const CommandId = z.number().int().positive();
+
+/** The developer's answer to a command (product decision 6): once, always for this named command, or no. */
+export const CommandDecision = z.object({
+  type: z.literal("command.decision"),
+  id,
+  commandId: CommandId,
+  decision: z.enum(["once", "always", "declined"]),
+  reason: z.string().trim().max(1000).optional(),
+});
+
+/** Output while it runs (decision 5), in chunks. */
+export const CommandOutput = z.object({ type: z.literal("command.output"), id, commandId: CommandId, chunk: z.string().max(64 * 1024) });
+
+/** What the developer sees while testing, typed in the Report box (decision 5). */
+export const CommandReport = z.object({ type: z.literal("command.report"), id, commandId: CommandId, text: Text });
+
+/** A file the named command declares, one per message (decision 6). */
+export const CommandFile = z.object({
+  type: z.literal("command.file"),
+  id,
+  commandId: CommandId,
+  path: z.string().min(1).max(500),
+  size: z.number().int().nonnegative().max(FILE_MAX),
+  data: z.string(), // base64
+});
+
+export const CommandResult = z.object({
+  type: z.literal("command.result"),
+  id,
+  commandId: CommandId,
+  /** null when it couldn't start, was cancelled or killed by a signal. */
+  exitCode: z.number().int().nullable(),
+  /** The last lines of output (decision 6). */
+  tail: z.string(),
+  /** Files that were declared but too big or missing. */
+  skipped: z.array(z.object({ path: z.string(), why: z.string() })),
+  /** Set when local changes were put aside before fetching (decision 4). */
+  stashed: z.string().optional(),
+  error: z.string().max(2000).optional(),
+});
+
+/** A recommended code change (product decision 28): a diff of text files against the commit the client has. */
+export const RecommendationSend = z.object({
+  type: z.literal("recommendation"),
+  id,
+  base: z.string().regex(/^[0-9a-f]{40}$/),
+  diff: z.string().min(1).max(DIFF_MAX),
+  note: Text,
+});
+
+/** Owner: the build queue (decision 7). */
+export const JobsList = z.object({ type: z.literal("jobs.list"), id });
+export const JobCancel = z.object({ type: z.literal("job.cancel"), id, jobId: z.number().int().positive() });
+
 /** Owner: hand a question on by hand, to someone or back to routing (decision 12). */
 export const QuestionHandOn = z.object({ type: z.literal("question.handOn"), id, questionId: QuestionId, to: DeveloperName.optional() });
 
@@ -239,6 +299,14 @@ export const ClientMessage = z.discriminatedUnion("type", [
   QuestionHandOn,
   ActivityList,
   ApprovalDecision,
+  CommandDecision,
+  CommandOutput,
+  CommandReport,
+  CommandFile,
+  CommandResult,
+  RecommendationSend,
+  JobsList,
+  JobCancel,
 ]);
 export type ClientMessage = z.infer<typeof ClientMessage>;
 
@@ -327,7 +395,8 @@ export const StateQuery = z.object({
   what: z.string().min(1).max(60),
 });
 
-export const Ok = z.object({ type: z.literal("ok"), id, replyTo });
+/** `ref`: the id of what the request made, e.g. a recommendation. */
+export const Ok = z.object({ type: z.literal("ok"), id, replyTo, ref: z.number().int().positive().optional() });
 
 export const ErrorCode = z.enum(["bad_message", "not_allowed", "not_found", "conflict", "unknown_type"]);
 export const ErrorMessage = z.object({
@@ -414,6 +483,46 @@ export const Approval = z.object({
 
 export const Queue = z.object({ type: z.literal("queue"), id, replyTo, questions: z.array(QueueEntry) });
 
+/** Run something in the client's clone of the host's codebase (product decisions 5, 19). */
+export const Command = z.object({
+  type: z.literal("command"),
+  id,
+  commandId: CommandId,
+  /** A named command from huddle.json (decision 3); absent for a one-off, which always asks. */
+  name: z.string().max(80).optional(),
+  run: z.string().min(1).max(2000),
+  /** Folder inside the codebase to run in. */
+  cwd: z.string().max(500).optional(),
+  /** Files to send back after it ends (decision 6). */
+  files: z.array(z.string().max(500)).max(50),
+  /** The commit to fetch and check out first (decision 19); the host's clone is at /git/<path>. */
+  commit: z.string().regex(/^[0-9a-f]{40}$/),
+  /** Who asked and why, shown to the developer. */
+  why: z.string().max(2000),
+});
+
+export const CommandCancel = z.object({ type: z.literal("command.cancel"), id, commandId: CommandId });
+
+export const RecommendationOutcome = z.object({
+  type: z.literal("recommendation.outcome"),
+  id,
+  recommendationId: z.number().int().positive(),
+  accepted: z.boolean(),
+  reason: z.string(),
+  /** The host's commit that applied it. */
+  commit: z.string().optional(),
+});
+
+export const JobEntry = z.object({
+  id: z.number().int().positive(),
+  queuedBy: z.enum(["lead", "builder"]),
+  what: z.string(),
+  state: z.enum(["waiting", "running", "done", "cancelled"]),
+  queuedAt: z.iso.datetime(),
+  exitCode: z.number().int().nullable(),
+});
+export const Jobs = z.object({ type: z.literal("jobs"), id, replyTo, jobs: z.array(JobEntry) });
+
 export const Activity = z.object({ type: z.literal("activity"), id, replyTo, entries: z.array(ActivityEntry) });
 
 export const HostMessage = z.discriminatedUnion("type", [
@@ -437,6 +546,10 @@ export const HostMessage = z.discriminatedUnion("type", [
   Approval,
   Queue,
   Activity,
+  Command,
+  CommandCancel,
+  RecommendationOutcome,
+  Jobs,
 ]);
 export type HostMessage = z.infer<typeof HostMessage>;
 
