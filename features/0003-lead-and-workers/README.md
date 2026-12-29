@@ -108,3 +108,4 @@ Built 2026-12-29 (TypeScript, `@anthropic-ai/claude-agent-sdk`):
 | [a282f60](https://github.com/PuyaYavari/huddle_host/commit/a282f609f59e91f9282410d7243605732525ece1) | 2026-12-29 | – | Host-start event, usage log wording, dry run recorded |
 | client [3f19623](https://github.com/PuyaYavari/huddle_client/commit/3f196236a1af52e1872b5813d7005074b84eac27) | 2026-12-29 | – | Approval screen for the owner |
 | client [65be0f7](https://github.com/PuyaYavari/huddle_client/commit/65be0f7053b5e85079386fb276a4172f2932bd5f) | 2026-12-29 | – | CLAUDE.md: approval screen |
+| [c412789](https://github.com/PuyaYavari/huddle_host/commit/c4127894afbae41e5bfa830bb359b393c81ca4dd) | 2026-12-29 | – | Tool calls logged; PuyaCraft copy test recorded |
