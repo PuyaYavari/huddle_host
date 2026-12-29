@@ -1,6 +1,6 @@
 # Connection and protocol (host)
 
-**Status:** Discussing (started 2026-12-29) · decided together with client 0001 Connection and identity; decisions are kept here · **Project:** host (`host/`)
+**Status:** Agreed (2026-12-29; started 2026-12-29) · decided together with client 0001 Connection and identity; decisions are kept here · **Project:** host (`host/`)
 **Related:** client 0001 Connection and identity
 **Product feature:** [0001 Core design](../../../features/0001-core-design/README.md)
 
@@ -69,15 +69,21 @@ Carried over from product feature 0001 (decision numbers refer to it):
 | 9 | **A new device gets a new invite for the same developer:** using it gives the new device a fresh token and revokes the old one; history and assignments stay with the developer. Dropped: copying the token by hand; a takeover code from the old device (fails if it's lost) | Recommended and chosen by the user (2026-12-29) |
 | 10 | **The owner's client on the host machine connects over localhost** (127.0.0.1), same protocol and token rules; works even if Tailscale is down on the host. Dropped: over the Tailscale address like everyone | Recommended and chosen by the user (2026-12-29) |
 | 11 | **Heartbeat:** WebSocket pings every 15 s both ways; after 45 s of silence (3 missed pings) the developer counts as offline for routing (no new unrelated questions) and the client starts reconnecting. The 1-hour hand-on timer is separate and keeps running. Dropped: noticing only when sending fails | Recommended and chosen by the user (2026-12-29) |
+| 12 | **The drafted message list is the starting point;** names can change while building, and host 0002-0004 and client 0002-0003 add fields to their own messages in their discussions | Chosen by the user (2026-12-29) |
+| 13 | **Tokens: the host keeps only a hash** (with developer name, role, created, last seen); invite codes are single-use and hashed too. **The client keeps its token in a file in the user's config folder readable only by them.** Dropped: the OS keychain on the client (more platform code) | Recommended and chosen by the user (2026-12-29) |
+| 14 | **Testing:** schema round-trip tests for every message type (bad messages refused); host + scripted client integration tests on localhost (join with a code, hello with a token, revoked token, version mismatch, a second device replacing the first, reconnect restoring a batch, heartbeat timeout); a manual try over Tailscale with Adrian joining from his machine before it's marked done | Recommended and chosen by the user (2026-12-29) |
 
 ## Database
-To be discussed.
+The host's store (its technology is decided in host 0002 Store and routing) gets:
+- **developers:** id, name, role (owner/developer), token hash, created, last seen, revoked.
+- **invites:** code hash, for a new developer (name, role) or an existing one (new device), created, expires, used.
+No data exists yet, so there is nothing to migrate.
 
 ## Open questions
-1. Review the drafted message list (API).
+None.
 
 ## Testing
-To be discussed.
+See decision 14.
 
 ## Implementation notes
 Not built yet.
