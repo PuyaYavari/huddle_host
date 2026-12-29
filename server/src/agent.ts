@@ -119,6 +119,10 @@ export class SdkAgentRunner implements AgentRunner {
       case "assistant": {
         const u = m.message.usage;
         if (u && !m.parent_tool_use_id) r.contextTokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+        // What each session does, for the owner reading the log (found missing in the PuyaCraft test).
+        for (const block of m.message.content ?? []) {
+          if (block.type === "tool_use") this.opts.log?.(`${role} ${m.parent_tool_use_id ? "(subagent) " : ""}uses ${block.name.replace(/^mcp__huddle__/, "")}: ${summarize(block.input)}`);
+        }
         return;
       }
       case "rate_limit_event":
@@ -139,4 +143,13 @@ export class SdkAgentRunner implements AgentRunner {
       }
     }
   }
+}
+
+/** A tool call's input in one short line: the telling field if there is one, else compact JSON. */
+export function summarize(input: unknown): string {
+  const i = (input ?? {}) as Record<string, unknown>;
+  const key = ["command", "file_path", "pattern", "question", "text", "message", "feature", "summary", "url", "description"].find((k) => typeof i[k] === "string");
+  const s = key ? String(i[key]) : JSON.stringify(i);
+  const line = s.replace(/\s+/g, " ").trim();
+  return line.length > 160 ? `${line.slice(0, 157)}...` : line;
 }

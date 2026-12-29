@@ -305,3 +305,13 @@ describe("commits", () => {
     expect(readFileSync(join(repo, "src", "a.ts"), "utf8")).toContain("export");
   });
 });
+
+describe("the tool-call log", () => {
+  it("shows the telling field of a tool call in one short line", async () => {
+    const { summarize } = await import("../src/agent.js");
+    expect(summarize({ command: "gradlew.bat build\n  --offline" })).toBe("gradlew.bat build --offline");
+    expect(summarize({ file_path: "src/a.ts", old_string: "x" })).toBe("src/a.ts");
+    expect(summarize({ a: 1 })).toBe('{"a":1}');
+    expect(summarize({ text: "x".repeat(300) })).toHaveLength(160);
+  });
+});

@@ -94,6 +94,12 @@ Built 2026-12-29 (TypeScript, `@anthropic-ai/claude-agent-sdk`):
   - after the second try was confirmed, the builder ended and the lead set the feature Done.
 
   That was 7 commits in about 2.5 minutes, roughly $1 at API prices (lead $0.70, builder $0.30). The SDK reports a resumed session's usage cumulatively, so the log shows session totals.
+- **Test on a throwaway copy of PuyaCraft (2026-12-29),** run by Claude alone while Puya was away. It used a clone with no remotes and `gh` off the host's PATH, so nothing could reach GitHub. An owner bot answered every question with the recommended option and declined any approval. The fake answers were thrown away with the copy. About 14 minutes; lead about $2.1 at API prices, builder stopped early.
+  - **Discussion:** the lead picked mod 0008 Offline villager life, the next feature in the plan. It asked 17 questions in batches of 4, linking follow-ups to earlier answers (e.g. crop growth after "eat from known crops"). It wrote each batch into the doc, committing in `mod` first and then the root's submodule pointer. Then it summarised its own proposed details and asked for agreement before moving on.
+  - **Implausible answers:** on mod 0006 the bot answered "it all works" a minute after "not tried yet", and the lead asked whether it had really been tried.
+  - **Claim and branch:** on agreement, the status became `In progress (Puya)` on master and the builder worked on `feature/0008-offline-villager-life`. It built stage 1 (16 files, 832 lines: villager records, daily world tick, setting, command, unit and game tests), ran Gradle itself and committed code only. It reported progress, and the lead wrote the stage log. The test was stopped there.
+  - **Found and fixed:** the log didn't show what a session was doing (the builder worked for about 9 minutes with no log lines). Each tool call is now logged in one line.
+  - **Found, for discussion:** routing prefers topics a developer works on (host 0002 decision 6), so a question from another topic (mod 0006's state) waited about 3 minutes behind a stream of mod 0008 questions. A busier discussion could hold it much longer. Not seen, but possible: the lead's `request_approval` holds the lead's turn until the owner decides, so other events wait meanwhile.
 
 ## Commits
 | Commit | Date | Release | Change |
