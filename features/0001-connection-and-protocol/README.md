@@ -1,6 +1,6 @@
 # Connection and protocol (host)
 
-**Status:** In progress (building since 2026-12-29; agreed 2026-12-29) · decided together with client 0001 Connection and identity; decisions are kept here · **Project:** host (`host/`)
+**Status:** Done (2026-12-29; agreed and built 2026-12-29) · decided together with client 0001 Connection and identity; decisions are kept here · **Project:** host (`host/`)
 **Related:** client 0001 Connection and identity
 **Product feature:** [0001 Core design](../../../features/0001-core-design/README.md)
 
@@ -96,7 +96,8 @@ Built 2026-12-29 (TypeScript on Node 24+, `ws`, `zod` 4, `node:sqlite`, Vitest).
 - **Left to their features:** the batch, command, collision, hand-on and activity messages are added by host 0002-0004 when they're built; `welcome.restore` is the hook they fill (decision 8), so the reconnect-restores-a-batch test moves to host 0002.
 - **Tests:** `protocol/test/protocol.test.ts` (28: every message type round-trips, bad ones refused, versions) and `server/test/host.test.ts` (17, real sockets on localhost: join, used/unknown/expired codes, code rate limit, bad token, version mismatch both ways, newer minor accepted, hello timeout, duplicate connection, new device, owner invite/list/revoke and re-admit, owner-only checks, errors keep the connection, status and pause, restore hook, state queries, heartbeat timeout, address filter). Plus an end-to-end try of the real CLIs on 2026-12-29 (owner, developer, duplicate window, host restart, revoke) and the host listening on this machine's Tailscale address.
 - **Fixed while building:** `stop()` returned before sockets finished closing, so close handlers wrote to an already closed store; it now waits for every connection.
-- **Still to do before Done:** the manual try over Tailscale with a second person joining from their own machine (decision 14).
+- **Live try (2026-12-29), watched by Puya:** host, owner and developer in separate windows on Puya's PC; the owner joined over localhost, the developer through the Tailscale address 100.82.74.117 (the host logged it as a Tailscale connection); invite, owner-only refusal, host restart with both reconnecting by themselves, revoke. All passed.
+- **Not yet tried: a second computer.** Both clients ran on the host PC. Puya marked the feature Done anyway (2026-12-29) and put the try from a second computer in the plan, to do when someone installs the client on another machine.
 
 ## Commits
 | Commit | Date | Release | Change |

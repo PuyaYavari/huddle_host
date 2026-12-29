@@ -3,7 +3,7 @@
 The central agent service: runs next to the codebase on the host machine, is the only part that talks to Claude (Claude Agent SDK), hands out questions, tracks answers and their dependencies, keeps the record, and sends commands to clients. Product goal, architecture, settled decisions and how we work (including the development process): see the workspace root `../CLAUDE.md`. Feature logs (decisions, reasons, scenarios, commits): `features/`. Related projects (siblings of this folder): `../client`: what developers run to connect.
 
 ## Status
-Feature 0001 Connection and protocol is built and tested (In progress until the manual try over Tailscale). 0002-0004 are agreed, not built.
+Feature 0001 Connection and protocol is Done (tried live on 2026-12-29; a try from a second computer is in the root plan). 0002-0004 are agreed, not built.
 
 ## Stack
 TypeScript (ESM, strict) on **Node 24 or newer** (for the built-in `node:sqlite`), `ws`, `zod` 4, Vitest. The Claude Agent SDK comes with feature 0003.
