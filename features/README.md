@@ -8,6 +8,6 @@ One folder per feature, numbered in the order the features were started, like a 
 | 0002 | [Store and routing](0002-store-and-routing/README.md) | Done | 2026-12-29 | The working-state store: questions, answers, dependencies, batches, hand-on and collisions; and the routing that picks who gets which question. |
 | 0003 | [Lead and workers](0003-lead-and-workers/README.md) | Done | 2026-12-29 | The Claude side: a lead session that coordinates and starts worker sessions, using the store through tools and following the codebase’s CLAUDE.md. |
 | 0004 | [Git, builds and commands](0004-git-builds-and-commands/README.md) | Done | 2026-12-29 | The host’s clone served read-only to clients, the build queue, and sending commands to clients. |
-| 0005 | [Serving the app](0005-serving-the-app/README.md) | Discussing | 2026-12-29 | The desktop app’s installer and updates, served by the host. |
+| 0005 | [Serving the app](0005-serving-the-app/README.md) | In progress | 2026-12-29 | The desktop app’s installer and updates, served by the host. |
 
 Product-wide decisions: `../../CLAUDE.md`. Product features: `../../features/`.
