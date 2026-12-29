@@ -1,6 +1,6 @@
 # Store and routing (host)
 
-**Status:** Discussing (started 2026-12-29) · discussed together with client 0002 Question UI; the shared decisions are kept here · **Project:** host (`host/`)
+**Status:** Agreed (2026-12-30; started 2026-12-29) · discussed together with client 0002 Question UI; the shared decisions are kept here · **Project:** host (`host/`)
 **Related:** host 0003 Lead and workers
 **Product feature:** [0001 Core design](../../../features/0001-core-design/README.md)
 
