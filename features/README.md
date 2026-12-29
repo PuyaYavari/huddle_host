@@ -6,7 +6,7 @@ One folder per feature, numbered in the order the features were started, like a 
 |---|---|---|---|---|
 | 0001 | [Connection and protocol](0001-connection-and-protocol/README.md) | Done | 2026-12-29 | The server clients connect to over Tailscale, invite tokens and roles, and the message protocol shared with the client. |
 | 0002 | [Store and routing](0002-store-and-routing/README.md) | Done | 2026-12-29 | The working-state store: questions, answers, dependencies, batches, hand-on and collisions; and the routing that picks who gets which question. |
-| 0003 | [Lead and workers](0003-lead-and-workers/README.md) | In progress | 2026-12-29 | The Claude side: a lead session that coordinates and starts worker sessions, using the store through tools and following the codebase’s CLAUDE.md. |
+| 0003 | [Lead and workers](0003-lead-and-workers/README.md) | Done | 2026-12-29 | The Claude side: a lead session that coordinates and starts worker sessions, using the store through tools and following the codebase’s CLAUDE.md. |
 | 0004 | [Git, builds and commands](0004-git-builds-and-commands/README.md) | Agreed | 2026-12-29 | The host’s clone served read-only to clients, the build queue, and sending commands to clients. |
 
 Product-wide decisions: `../../CLAUDE.md`. Product features: `../../features/`.

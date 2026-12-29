@@ -96,7 +96,9 @@ export class Coordinator {
     d.on("collisionSettled", (c) => this.event(`Collision ${c.id} was settled (${c.how === "agreed" ? "the two agreed" : "the owner decided"}): ${c.outcome}. Write the outcome into the docs.`));
 
     // After a restart: waiting approvals and builder questions lost their waiters.
+    const lost = this.db.prepare("SELECT id, what FROM approvals WHERE state = 'waiting' AND requested_by = 'lead'").all() as Row[];
     this.db.prepare("UPDATE approvals SET state = 'declined', note = 'the host restarted before a decision', decided_at = ? WHERE state = 'waiting'").run(this.iso());
+    for (const r of lost) this.event(`Approval ${String(r.id)} ("${String(r.what)}") was lost when the host restarted; ask again if it's still needed.`);
     this.db.prepare("UPDATE builder_questions SET handling = 'lost: host restarted' WHERE answer IS NULL AND handling IS NULL").run();
     const building = this.db.prepare("SELECT id FROM builder_queue WHERE state = 'building'").get() as Row | undefined;
     if (building) this.runBuilder(Number(building.id), "The host restarted. Any ask_lead, report_done or request_approval call you were waiting on was lost: check where you are and carry on (ask again if needed).");
@@ -264,13 +266,21 @@ export class Coordinator {
 
   /** Asks the owner for an outward step that isn't handed over, and waits for the decision. */
   requestApproval(requestedBy: Role, what: string, why: string): Promise<{ approvalId: number; approve: boolean; note?: string }> {
+    return this.openApproval(requestedBy, what, why).decision;
+  }
+
+  /** Records the request, tells the owner, and gives its id at once with the decision to come. */
+  private openApproval(requestedBy: Role, what: string, why: string): { id: number; decision: Promise<{ approvalId: number; approve: boolean; note?: string }> } {
     const res = this.db
       .prepare("INSERT INTO approvals (requested_by, what, why, state, requested_at) VALUES (?, ?, ?, 'waiting', ?)")
       .run(requestedBy, what, why, this.iso());
     const id = Number(res.lastInsertRowid);
     this.log("info", `approval ${id} asked by the ${requestedBy}: ${what}`);
     this.host.sendToOwner({ type: "approval", approvalId: id, requestedBy, what, why });
-    return new Promise((resolve) => this.approvalWaiters.set(id, { resolve: (d) => resolve({ approvalId: id, ...d }) }));
+    const decision = new Promise<{ approvalId: number; approve: boolean; note?: string }>((resolve) =>
+      this.approvalWaiters.set(id, { resolve: (d) => resolve({ approvalId: id, ...d }) }),
+    );
+    return { id, decision };
   }
 
   pendingApprovals(): { approvalId: number; requestedBy: "lead" | "builder"; what: string; why: string }[] {
@@ -541,6 +551,23 @@ export class Coordinator {
   }
 
   private approvalTool(role: Role): ToolDef {
+    if (role === "lead") {
+      // The lead doesn't wait (decision 14): other events keep coming; the decision is an event.
+      return {
+        name: "request_approval",
+        description:
+          "Ask the owner before an outward step the codebase's CLAUDE.md doesn't hand over (a push, a release, anything with accounts or secrets). Returns at once with the approval id; the owner's decision comes later as an event. Carry on with other work meanwhile; do the step only once it's approved (pass the approvalId).",
+        schema: { what: z.string(), why: z.string() },
+        handler: async (a) => {
+          const what = String(a.what);
+          const { id, decision } = this.openApproval("lead", what, String(a.why));
+          void decision.then((d) =>
+            this.event(`The owner ${d.approve ? "approved" : "declined"} approval ${id} ("${what}")${d.note ? `: ${d.note}` : ""}.${d.approve ? ` Go ahead (pass approvalId ${id}).` : ""}`),
+          );
+          return `approval ${id} asked; the owner's decision will come as an event`;
+        },
+      };
+    }
     return {
       name: "request_approval",
       description: "Ask the owner before an outward step the codebase's CLAUDE.md doesn't hand over (a push, a release, anything with accounts or secrets). Waits for the decision; returns the approval id to pass on.",
@@ -575,7 +602,7 @@ Several developers work on this codebase through Huddle: they answer question ba
 - Check each new answer against the answers it's linked to and the decisions in the docs; on a contradiction, \`mark_collision\` naming both answers.
 - When a project feature is agreed, start its builder with \`start_builder\`. Answer the builder's questions with \`answer_builder\`: from the docs if they say; clarify with it if unclear; else ask the developers (whoever gave the related answers). A question that would change an agreed doc goes to the people who decided it before you answer.
 - When the builder reports done, ask a developer to try it and confirm (an \`ask\` question), then \`build_feedback\`.
-- Outward steps the CLAUDE.md doesn't hand over (pushes, releases, accounts, secrets) need \`request_approval\` first.
+- Outward steps the CLAUDE.md doesn't hand over (pushes, releases, accounts, secrets) need \`request_approval\` first; the decision comes later as an event.
 - Keep turns short. When there is nothing to do, end your turn.
 `;
 

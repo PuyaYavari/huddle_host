@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { SdkAgentRunner } from "./agent.js";
 import { Coordinator } from "./coordinator.js";
-import { DEFAULT_HAND_ON_MS, Desk } from "./desk.js";
+import { DEFAULT_AGE_LIMIT_MS, DEFAULT_HAND_ON_MS, Desk } from "./desk.js";
 import { DEFAULT_PORT, Host } from "./host.js";
 import { startLeadConsole } from "./leadconsole.js";
 import { createLogger } from "./log.js";
@@ -66,18 +66,20 @@ switch (command) {
       if (ip) listen.push({ host: ip, port });
       else log("warn", "Tailscale isn't running (or `tailscale` isn't on the PATH): listening on localhost only");
     }
-    // Shared settings live in huddle.json in the codebase (host 0004 decision 8); only handOnMinutes so far.
+    // Shared settings live in huddle.json in the codebase (host 0004 decision 8): handOnMinutes, ageLimitMinutes so far.
     let handOnMs = DEFAULT_HAND_ON_MS;
+    let ageLimitMs = DEFAULT_AGE_LIMIT_MS;
     const configFile = join(codebase, "huddle.json");
     if (existsSync(configFile)) {
       try {
-        const minutes = (JSON.parse(readFileSync(configFile, "utf8")) as { handOnMinutes?: unknown }).handOnMinutes;
-        if (typeof minutes === "number" && minutes > 0) handOnMs = minutes * 60_000;
+        const shared = JSON.parse(readFileSync(configFile, "utf8")) as { handOnMinutes?: unknown; ageLimitMinutes?: unknown };
+        if (typeof shared.handOnMinutes === "number" && shared.handOnMinutes > 0) handOnMs = shared.handOnMinutes * 60_000;
+        if (typeof shared.ageLimitMinutes === "number" && shared.ageLimitMinutes > 0) ageLimitMs = shared.ageLimitMinutes * 60_000;
       } catch (e) {
         fail(`huddle.json isn't valid JSON: ${(e as Error).message}`);
       }
     }
-    const desk = new Desk({ store, codebase, handOnMs });
+    const desk = new Desk({ store, codebase, handOnMs, ageLimitMs });
     const host = new Host({ store, listen, log, desk });
     try {
       await host.start();

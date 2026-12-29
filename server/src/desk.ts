@@ -10,6 +10,7 @@ import type { Developer, Store } from "./store.js";
 
 export const BATCH_SIZE = 4; // product decision 23
 export const DEFAULT_HAND_ON_MS = 60 * 60_000; // product decision 21
+export const DEFAULT_AGE_LIMIT_MS = 15 * 60_000; // host 0002 decision 15
 
 export class DeskError extends Error {
   constructor(
@@ -81,6 +82,8 @@ export interface DeskOptions {
   /** The codebase folder: topics are feature documents in it (decision 4). */
   codebase: string;
   handOnMs?: number;
+  /** A question waiting longer than this goes ahead of the topic preference (host 0002 decision 15). */
+  ageLimitMs?: number;
   now?: () => Date;
 }
 
@@ -92,6 +95,7 @@ export class Desk extends EventEmitter<DeskEvents> {
   private readonly store: Store;
   private readonly codebase: string;
   readonly handOnMs: number;
+  readonly ageLimitMs: number;
   private readonly now: () => Date;
   private notify: Notify = () => {};
   private isOnline: (developerId: number) => boolean = () => false;
@@ -102,6 +106,7 @@ export class Desk extends EventEmitter<DeskEvents> {
     this.store = options.store;
     this.codebase = options.codebase;
     this.handOnMs = options.handOnMs ?? DEFAULT_HAND_ON_MS;
+    this.ageLimitMs = options.ageLimitMs ?? DEFAULT_AGE_LIMIT_MS;
     this.now = options.now ?? (() => new Date());
   }
 
@@ -660,8 +665,8 @@ export class Desk extends EventEmitter<DeskEvents> {
 
   /**
    * What this person could get, best first (decisions 5-6, product decision 13): questions kept
-   * for them (follow-ups to their answers), then topics they work on, then the oldest; their own
-   * skipped questions last.
+   * for them (follow-ups to their answers), then questions waiting longer than the age limit
+   * (decision 15), then topics they work on, then the oldest; their own skipped questions last.
    */
   private candidates(developerId: number): QuestionRow[] {
     const rows = this.db
@@ -670,8 +675,10 @@ export class Desk extends EventEmitter<DeskEvents> {
            AND NOT EXISTS (SELECT 1 FROM question_excludes e WHERE e.question_id = q.id AND e.developer_id = ?)`,
       )
       .all(developerId, developerId) as unknown as QuestionRow[];
+    const now = this.now().getTime();
+    const overdue = (q: QuestionRow) => now - Date.parse(q.opened_at ?? q.created_at) > this.ageLimitMs;
     const rank = (q: QuestionRow) =>
-      q.skipped_by === developerId ? 3 : q.target_id === developerId ? 0 : this.worksOn(developerId, q.topic_id) ? 1 : 2;
+      q.skipped_by === developerId ? 3 : q.target_id === developerId ? 0 : overdue(q) ? 0.5 : this.worksOn(developerId, q.topic_id) ? 1 : 2;
     const ranked = rows.map((q) => ({ q, r: rank(q) }));
     ranked.sort((x, y) => x.r - y.r || (x.q.opened_at ?? "").localeCompare(y.q.opened_at ?? "") || x.q.id - y.q.id);
     return ranked.map((x) => x.q);

@@ -1,6 +1,6 @@
 # Lead and workers (host)
 
-**Status:** In progress (agreed 2026-12-30; started 2026-12-29) · **Project:** host (`host/`)
+**Status:** Done (2026-12-29; agreed 2026-12-30, started 2026-12-29) · **Project:** host (`host/`)
 **Related:** host 0002 Store and routing; host 0004 Git, builds and commands
 **Product feature:** [0001 Core design](../../../features/0001-core-design/README.md)
 
@@ -59,6 +59,8 @@ Carried over from product feature 0001 (decision numbers refer to it):
 | 11 | **A fresh lead at a context size threshold** (configurable), only between turns, never mid-task; the new lead gets a short hand-over from the old one plus the store and docs. Dropped: daily at a quiet time | Recommended and chosen by the user (2026-12-30) |
 | 12 | **Testing:** tool and message-flow tests with a scripted fake agent (no Claude usage); a dry run of a real lead and builder on a small sample repo (a toy feature with two clients, build, a recommended change); a real try on PuyaCraft by Puya and Adrian | Recommended and chosen by the user (2026-12-30) |
 | 13 | **The tools that depend on host 0004 are built with it:** `queue_build`, `client_command`, `review_recommendation` and `decide_recommendation` need 0004's build queue, client commands and change transfer. Until then the builder runs builds and tests itself (Bash in the host's clone) and the lead asks a developer, with an `ask` question, to try a feature | The implementation reached them before 0004 existed; the user chose to move them (2026-12-29) |
+| 14 | **The lead doesn't wait for approvals:** its `request_approval` returns at once with the approval id, and the owner's decision comes later as an event (an approval lost in a restart is an event too). The builder still waits, since it can't go on without the decision. Dropped: the lead waiting too (it would handle nothing else meanwhile) | Found in the PuyaCraft copy test; recommended and chosen by the user (2026-12-29) |
+| 15 | **Done without the real try with Puya and Adrian:** the test on a PuyaCraft copy stands in for it; the real try happens naturally when Huddle is used. Changes decision 12 | The user's choice (2026-12-29) |
 | 4 | **Permissions:** the host's Claude edits and builds freely in the host's clone; pushes, releases and other outward steps follow what the codebase's CLAUDE.md hands over (e.g. PuyaCraft hands over claims and feature branches); anything else becomes an approval request in the owner's client. Dropped: asking the owner before every push | Recommended and chosen by the user (2026-12-30) |
 
 ## Database
@@ -99,7 +101,7 @@ Built 2026-12-29 (TypeScript, `@anthropic-ai/claude-agent-sdk`):
   - **Implausible answers:** on mod 0006 the bot answered "it all works" a minute after "not tried yet", and the lead asked whether it had really been tried.
   - **Claim and branch:** on agreement, the status became `In progress (Puya)` on master and the builder worked on `feature/0008-offline-villager-life`. It built stage 1 (16 files, 832 lines: villager records, daily world tick, setting, command, unit and game tests), ran Gradle itself and committed code only. It reported progress, and the lead wrote the stage log. The test was stopped there.
   - **Found and fixed:** the log didn't show what a session was doing (the builder worked for about 9 minutes with no log lines). Each tool call is now logged in one line.
-  - **Found, for discussion:** routing prefers topics a developer works on (host 0002 decision 6), so a question from another topic (mod 0006's state) waited about 3 minutes behind a stream of mod 0008 questions. A busier discussion could hold it much longer. Not seen, but possible: the lead's `request_approval` holds the lead's turn until the owner decides, so other events wait meanwhile.
+  - **Found, then decided:** routing prefers topics a developer works on (host 0002 decision 6), so a question from another topic (mod 0006's state) waited about 3 minutes behind a stream of mod 0008 questions. A busier discussion could hold it much longer. Not seen, but possible: the lead's `request_approval` holds the lead's turn until the owner decides, so other events wait meanwhile. The user chose an age limit for routing (host 0002 decision 15) and a lead that doesn't wait for approvals (decision 14); both built the same day.
 
 ## Commits
 | Commit | Date | Release | Change |

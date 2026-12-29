@@ -232,21 +232,38 @@ describe("the builder", () => {
 });
 
 describe("approvals and pushes", () => {
-  it("asks the owner and waits for the decision", async () => {
+  it("the lead asks the owner without waiting; the decision comes as an event", async () => {
     let result = "";
     runner.scripts.lead.push(async (_t, call) => {
       result = await call("request_approval", { what: "push mod master", why: "release" });
     });
     make();
     coord.event("go");
-    await until(() => host.toOwner.length === 1);
+    await coord.idle();
+    expect(result).toMatch(/^approval \d+ asked/);
     expect(host.toOwner[0]).toMatchObject({ type: "approval", requestedBy: "lead", what: "push mod master" });
     expect(coord.pendingApprovals()).toHaveLength(1);
     const id = Number(host.toOwner[0]!.approvalId);
     coord.decideApproval(id, true, "go ahead");
+    await until(() => runner.of("lead").length === 2);
     await coord.idle();
-    expect(result).toBe(`approved (approval ${id}): go ahead`);
+    expect(runner.of("lead")[1]!.prompt).toContain(`The owner approved approval ${id} ("push mod master"): go ahead. Go ahead (pass approvalId ${id}).`);
     expect(() => coord.decideApproval(id, false)).toThrow(/already approved/);
+  });
+
+  it("the builder waits for the owner's decision", async () => {
+    let result = "";
+    runner.scripts.builder.push(async (_t, call) => {
+      result = await call("request_approval", { what: "push the tag", why: "confirmed" });
+    });
+    make();
+    coord.queueBuilder("a/README.md");
+    await until(() => host.toOwner.length === 1);
+    expect(result).toBe("");
+    const id = Number(host.toOwner[0]!.approvalId);
+    coord.decideApproval(id, false, "not yet");
+    await until(() => result !== "");
+    expect(result).toBe("declined: not yet");
   });
 
   it("refuses a push without a hand-over or an approval", async () => {
@@ -260,12 +277,15 @@ describe("approvals and pushes", () => {
     expect(error).toMatch(/handedOverBy|approvalId/);
   });
 
-  it("declines approvals that were waiting when the host restarted", () => {
+  it("declines approvals that were waiting when the host restarted", async () => {
     store.db.prepare("INSERT INTO approvals (requested_by, what, why, state, requested_at) VALUES ('lead', 'push', 'x', 'waiting', '2026-12-29')").run();
     make();
     expect(coord.pendingApprovals()).toHaveLength(0);
+    // The lead is told it was lost.
     const r = store.db.prepare("SELECT state, note FROM approvals").get() as { state: string; note: string };
     expect(r).toEqual({ state: "declined", note: "the host restarted before a decision" });
+    await coord.idle();
+    expect(runner.of("lead")[0]!.prompt).toContain('Approval 1 ("push") was lost when the host restarted');
   });
 });
 

@@ -372,3 +372,18 @@ describe("owner view (decision 12)", () => {
     expect(desk.activity(3).map((e) => e.kind)).toEqual(["delivered", "handed on", "delivered"]);
   });
 });
+
+describe("age limit (decision 15)", () => {
+  it("a question waiting longer than the limit goes ahead of the developer's topics", () => {
+    feature("mod/features/0008-x/README.md", "In progress (Adrian)");
+    const old = ask("About mod 0006?");
+    advance(16 * MIN);
+    const mine = ask("About my feature?", { topic: "mod/features/0008-x/README.md" });
+    const b1 = batchOf("Adrian")!;
+    expect(b1.q).toEqual([old]);
+    answerAll("Adrian", b1);
+    // Under the limit, the topic preference still wins.
+    ask("Another general one?");
+    expect(batchOf("Adrian")!.q).toEqual([mine]);
+  });
+});

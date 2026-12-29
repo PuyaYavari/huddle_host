@@ -3,10 +3,10 @@
 The central agent service: runs next to the codebase on the host machine, is the only part that talks to Claude (Claude Agent SDK), hands out questions, tracks answers and their dependencies, keeps the record, and sends commands to clients. Product goal, architecture, settled decisions and how we work (including the development process): see the workspace root `../CLAUDE.md`. Feature logs (decisions, reasons, scenarios, commits): `features/`. Related projects (siblings of this folder): `../client`: what developers run to connect.
 
 ## Status
-0001 Connection and protocol and 0002 Store and routing are Done (2026-12-29). 0003 Lead and workers is built and dry-run (In progress until the real try on PuyaCraft); its tools that need 0004 are built with 0004. 0004 is agreed, not built. `--lead-console` remains for trying the desk by hand.
+0001 Connection and protocol and 0002 Store and routing are Done (2026-12-29). 0003 Lead and workers is Done too (2026-12-29); its tools that need 0004 are built with 0004. 0004 is agreed, not built. `--lead-console` remains for trying the desk by hand.
 
 ## Stack
-TypeScript (ESM, strict) on **Node 24 or newer** (for the built-in `node:sqlite`), `ws`, `zod` 4, Vitest. The Claude Agent SDK comes with feature 0003.
+TypeScript (ESM, strict) on **Node 24 or newer** (for the built-in `node:sqlite`), `ws`, `zod` 4, Vitest. The Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) runs the lead and builder (feature 0003).
 
 ## Code structure
 npm workspaces:
@@ -21,6 +21,6 @@ npm workspaces:
 
 ## Commands
 - `npm install`, then `npm run build` (tsc for both packages) and `npm test` (build + Vitest).
-- `node server/dist/cli.js start --codebase <dir>`: start a host (`--port`, `--data`, `--local-only`, `--tailscale-ip`, `--lead` for the Claude lead and builder, or `--lead-console`). Host-only settings for `--lead` go in `<data>/host.json`: `billing` (`subscription`, the default, uses the machine's claude.ai login; `apiKey` uses `ANTHROPIC_API_KEY`), `model`, `leadContextLimit`. The hand-on timer comes from `handOnMinutes` in the codebase's `huddle.json` (default 60).
+- `node server/dist/cli.js start --codebase <dir>`: start a host (`--port`, `--data`, `--local-only`, `--tailscale-ip`, `--lead` for the Claude lead and builder, or `--lead-console`). Host-only settings for `--lead` go in `<data>/host.json`: `billing` (`subscription`, the default, uses the machine's claude.ai login; `apiKey` uses `ANTHROPIC_API_KEY`), `model`, `leadContextLimit`. The hand-on timer and the routing age limit come from `handOnMinutes` (default 60) and `ageLimitMinutes` (default 15) in the codebase's `huddle.json`.
 - `node server/dist/cli.js invite --codebase <dir> --name <you> --role owner`: the first owner's invite code (later invites come from the owner's client).
 - `node server/dist/cli.js developers --codebase <dir>`.

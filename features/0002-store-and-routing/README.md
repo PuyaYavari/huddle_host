@@ -38,6 +38,7 @@ Protocol 1.2 (minor versions over host 0001's 1.0; nothing removed). Client → 
 | 12 | **The owner sees** open questions (topic, assigned to, waiting since, held on what), can hand on or reassign any of them by hand, and sees the activity log (product decision 27). Dropped: the owner answering questions assigned to others | The user's choice (2026-12-30) |
 | 13 | **"Other" answers are multi-line text** with a generous limit (e.g. 4000 characters), no attachments; files and screenshots go through commands (client 0003). Dropped: attachments on answers | Recommended and chosen by the user (2026-12-30) |
 | 14 | **A free-text message to the lead,** any time (on the idle screen and in a batch), for a separate question or something else worth mentioning. The lead replies in the client, and may turn it into questions, a new topic or a doc change. Stored with who sent it and when, and shown in the activity log | The user's request (2026-12-30) |
+| 15 | **An age limit on the topic preference:** a question that has waited longer than a set time (`ageLimitMinutes` in `huddle.json`, default 15) goes ahead of the questions from the developer's own topics, oldest first; questions kept for them still come first and their own skipped ones last. Refines decision 6. Dropped: leaving it as it was; a fixed rotation (every 3rd batch from other topics) | In the host 0003 test on a PuyaCraft copy, a question about mod 0006 waited behind a stream of mod 0008 questions; recommended and chosen by the user (2026-12-29) |
 
 ## Database
 New SQLite store (decision 1), in the Huddle data folder (decision 2); first migration creates:
@@ -63,7 +64,7 @@ None.
 - Integration with a scripted client over the protocol (host 0001).
 
 ## Implementation notes
-Built 2026-12-29.
+Built 2026-12-29. Decision 15 (age limit) added the same day with host 0003: `Desk.candidates` ranks an overdue question just after the ones kept for the developer.
 - **Code:** `server/src/desk.ts` (the `Desk`: questions, links, routing, batches, hand-on sweep, clarifications, messages, collisions, owner view, activity); store migrations 2-3 in `store.ts`; `host.ts` forwards the new messages to the desk and, on sign-in, sends what's owed (open batch, collisions waiting on the person, the lead's replies, the waiting count); `leadconsole.ts` and `huddle-host start --lead-console`.
 - **Routing as built:** a batch is one lead-made group of up to 4 questions from one topic; a question without a group goes alone (grouping is the lead's job, decision 3). For a request the order is: questions kept for that person (follow-ups to their answers, decision 8), then topics they work on (decision 5), then the oldest; their own skipped questions last (decision 9). Asking again while a batch is open returns the same batch.
 - **Decided while building** (within the agreed decisions):
