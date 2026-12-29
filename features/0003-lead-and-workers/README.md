@@ -1,6 +1,6 @@
 # Lead and workers (host)
 
-**Status:** Discussing (started 2026-12-29) · **Project:** host (`host/`)
+**Status:** Agreed (2026-12-30; started 2026-12-29) · **Project:** host (`host/`)
 **Related:** host 0002 Store and routing; host 0004 Git, builds and commands
 **Product feature:** [0001 Core design](../../../features/0001-core-design/README.md)
 
