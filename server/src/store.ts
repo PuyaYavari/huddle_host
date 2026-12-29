@@ -388,6 +388,39 @@ export class Store {
     return old ? { replaced: true } : null;
   }
 
+  /** A developer's own conversation with the lead, oldest first (host 0005; client 0004 decision 10). */
+  messageHistory(developerId: number): {
+    kind: "message" | "clarification";
+    ref: number;
+    at: string;
+    text: string;
+    reply: string | null;
+    repliedAt: string | null;
+    questionId: number | null;
+    question: string | null;
+  }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT 'message' AS kind, m.id AS ref, m.sent_at AS at, m.text, m.reply, m.replied_at AS repliedAt, m.question_id AS questionId, q.text AS question
+           FROM messages_to_lead m LEFT JOIN questions q ON q.id = m.question_id WHERE m.developer_id = ?
+         UNION ALL
+         SELECT 'clarification', c.id, c.asked_at, c.text, c.reply, c.replied_at, c.question_id, q.text
+           FROM clarifications c JOIN questions q ON q.id = c.question_id WHERE c.developer_id = ?
+         ORDER BY at, ref`,
+      )
+      .all(developerId, developerId) as Row[];
+    return rows.map((r) => ({
+      kind: r.kind as "message" | "clarification",
+      ref: Number(r.ref),
+      at: String(r.at),
+      text: String(r.text),
+      reply: r.reply === null ? null : String(r.reply),
+      repliedAt: r.repliedAt === null ? null : String(r.repliedAt),
+      questionId: r.questionId === null ? null : Number(r.questionId),
+      question: r.question === null ? null : String(r.question),
+    }));
+  }
+
   touch(developerId: number, now: Date): void {
     this.db.prepare("UPDATE developers SET last_seen_at = ? WHERE id = ?").run(now.toISOString(), developerId);
   }

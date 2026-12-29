@@ -41,6 +41,7 @@ const clientMessages = [
   { type: "command.result", id: "24", commandId: 1, exitCode: 0, tail: "done", skipped: [{ path: "x", why: "not there" }], stashed: "the codebase" },
   { type: "recommendation", id: "25", base: SHA, diff: "diff --git a/x b/x\n", note: "a fix" },
   { type: "jobs.list", id: "26" },
+  { type: "messages.history", id: "27" },
   { type: "job.cancel", id: "27", jobId: 2 },
 ];
 
@@ -54,6 +55,7 @@ const status = { state: "running", online: [{ name: "Puya", role: "owner" }] };
 const hostMessages = [
   { type: "welcome", id: "1", replyTo: "a", developer: { name: "Puya", role: "owner" }, status, restore: {} },
   { type: "welcome", id: "2", replyTo: "a", developer: { name: "Adrian", role: "developer" }, token: "t", status, restore: { batch: null } },
+  { type: "welcome", id: "3", replyTo: "a", developer: { name: "Adrian", role: "developer" }, status, restore: {}, codebase: "PuyaCraft", app: { version: "0.2.0" } },
   { type: "refused", id: "3", reason: "version_mismatch", message: "update", hostVersion: "1.0", update: "client" },
   { type: "status", id: "4", ...status },
   { type: "status", id: "5", state: "paused", reason: "usage limit", online: [] },
@@ -79,6 +81,16 @@ const hostMessages = [
   { type: "ok", id: "27", replyTo: "a", ref: 3 },
   { type: "queue", id: "19", replyTo: "a", questions: [{ id: 1, topic: "general", text: "Q?", state: "held", assignedTo: null, target: null, waitingSince: now, heldOn: [2] }] },
   { type: "activity", id: "20", replyTo: "a", entries: [{ at: now, kind: "answered", developer: "Adrian", questionId: 1, text: "Yes" }] },
+  { type: "app.available", id: "30", version: "0.2.0" },
+  {
+    type: "messages",
+    id: "31",
+    replyTo: "a",
+    entries: [
+      { kind: "message", ref: 1, at: now, text: "Hi", reply: "Hello", repliedAt: now, questionId: null, question: null },
+      { kind: "clarification", ref: 2, at: now, text: "For what?", reply: null, repliedAt: null, questionId: 3, question: "Which colour?" },
+    ],
+  },
 ];
 
 describe("protocol", () => {

@@ -3,6 +3,7 @@
 // owner's actions. Later features plug in through `restore` and the events.
 import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type Server } from "node:http";
+import { basename } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import {
@@ -18,6 +19,7 @@ import {
 import { WebSocket, WebSocketServer } from "ws";
 import { silentLogger, type Logger } from "./log.js";
 import { serveGit } from "./gitserve.js";
+import type { AppReleases } from "./apps.js";
 import { isAllowedRemote } from "./net.js";
 import { Desk, DeskError } from "./desk.js";
 import { Store, StoreError, type Developer } from "./store.js";
@@ -47,6 +49,8 @@ export interface HostOptions {
   sweepMs?: number;
   /** The codebase folder; when given, its clone is served read-only at /git/root (host 0004 decision 1). */
   codebase?: string;
+  /** The desktop app's published builds: /download, /app/, the version in the welcome (host 0005). */
+  app?: AppReleases;
 }
 
 /** Message handlers later features plug in (host 0004: commands, recommended changes, build jobs). */
@@ -83,7 +87,8 @@ export interface HostEvents {
 export class Host extends EventEmitter<HostEvents> {
   private readonly store: Store;
   private readonly log: Logger;
-  private readonly opts: Required<Omit<HostOptions, "store" | "log" | "restore" | "listen" | "desk" | "codebase">>;
+  private readonly opts: Required<Omit<HostOptions, "store" | "log" | "restore" | "listen" | "desk" | "codebase" | "app">>;
+  private readonly app: AppReleases | null;
   readonly desk: Desk | null;
   private readonly codebase: string | null;
   private sweeper: NodeJS.Timeout | null = null;
@@ -108,6 +113,7 @@ export class Host extends EventEmitter<HostEvents> {
     this.restore = options.restore ?? (() => ({}));
     this.desk = options.desk ?? null;
     this.codebase = options.codebase ?? null;
+    this.app = options.app ?? null;
     this.desk?.attach(
       (developerId, message) => {
         const conn = this.online.get(developerId);
@@ -132,17 +138,14 @@ export class Host extends EventEmitter<HostEvents> {
     const bound: { host: string; port: number }[] = [];
     for (const { host, port } of this.listenOn) {
       const server = createServer((req, res) => {
-        // The clone, read-only (host 0004); nothing else is served over plain HTTP.
-        if (this.codebase && isAllowedRemote(req.socket.remoteAddress ?? "")) {
-          const handled = serveGit(req, res, {
-            codebase: this.codebase,
-            authenticate: (token) => {
-              const found = this.store.developerByToken(token);
-              return found && "developer" in found && !found.developer.revoked ? found.developer : null;
-            },
-            log: (m) => this.log("info", m),
-          });
-          if (handled) return;
+        // The clone, read-only (host 0004), and the desktop app (host 0005); nothing else over plain HTTP.
+        const authenticate = (token: string) => {
+          const found = this.store.developerByToken(token);
+          return found && "developer" in found && !found.developer.revoked ? found.developer : null;
+        };
+        if (isAllowedRemote(req.socket.remoteAddress ?? "")) {
+          if (this.app && this.app.serve(req, res, authenticate, this.codebaseName)) return;
+          if (this.codebase && serveGit(req, res, { codebase: this.codebase, authenticate, log: (m) => this.log("info", m) })) return;
         }
         res.writeHead(404).end();
       });
@@ -157,6 +160,11 @@ export class Host extends EventEmitter<HostEvents> {
       this.log("info", `listening on ws://${host}:${addr.port}/ws`);
     }
     this.heartbeat = setInterval(() => this.beat(), this.opts.heartbeatMs);
+    // A build published by `huddle-host publish-app` (its own process) is announced to everyone connected.
+    this.app?.watch((version) => {
+      this.log("info", `desktop app ${version} published`);
+      for (const c of this.online.values()) this.send(c, { type: "app.available", version });
+    });
     if (this.desk) {
       this.sweeper = setInterval(() => {
         try {
@@ -172,6 +180,7 @@ export class Host extends EventEmitter<HostEvents> {
   async stop(): Promise<void> {
     this.setState("shutting_down");
     if (this.heartbeat) clearInterval(this.heartbeat);
+    this.app?.stop();
     if (this.sweeper) clearInterval(this.sweeper);
     // Wait until every socket has closed, so no close handler touches the store after this.
     await Promise.all(
@@ -211,6 +220,11 @@ export class Host extends EventEmitter<HostEvents> {
     if (!conn || conn.ws.readyState !== WebSocket.OPEN) return false;
     this.send(conn, message);
     return true;
+  }
+
+  /** The codebase's folder name, e.g. "PuyaCraft" (the default folder of a developer's copy). */
+  get codebaseName(): string {
+    return this.codebase ? basename(this.codebase) : "Huddle";
   }
 
   isOnline(developerId: number): boolean {
@@ -339,6 +353,8 @@ export class Host extends EventEmitter<HostEvents> {
         this.pendingQueries.delete(m.replyTo);
         return m.error !== undefined ? q.reject(new Error(m.error)) : q.resolve(m.state ?? {});
       }
+      case "messages.history":
+        return this.send(conn, { type: "messages", replyTo: m.id, entries: this.store.messageHistory(conn.developer!.id) });
       case "approval.decision": {
         if (!this.ownerOnly(conn, m.id)) return;
         if (!this.approvals) return this.reject(conn, m.id, "not_allowed", "nothing on this host asks for approvals");
@@ -479,6 +495,8 @@ export class Host extends EventEmitter<HostEvents> {
       ...(token ? { token } : {}),
       status: this.statusBody(),
       restore: this.restore(developer),
+      codebase: this.codebaseName,
+      ...(this.app?.latest() ? { app: { version: this.app.latest()!.version } } : {}),
     });
     this.emit("online", developer);
     this.broadcastStatus(conn);

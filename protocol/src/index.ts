@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 /** "major.minor". A different major refuses the connection; a newer minor only adds. */
-export const PROTOCOL_VERSION = "1.4";
+export const PROTOCOL_VERSION = "1.5";
 
 /** The host checks a client's version when it says hello or joins (decision 7). */
 export function checkVersion(
@@ -282,6 +282,9 @@ export const QuestionHandOn = z.object({ type: z.literal("question.handOn"), id,
 
 export const ActivityList = z.object({ type: z.literal("activity.list"), id, limit: z.number().int().min(1).max(500).optional() });
 
+/** Your own conversation with the lead: messages, replies, clarifications (host 0005, client 0004 decision 10). */
+export const MessagesHistory = z.object({ type: z.literal("messages.history"), id });
+
 export const ClientMessage = z.discriminatedUnion("type", [
   Hello,
   Join,
@@ -307,6 +310,7 @@ export const ClientMessage = z.discriminatedUnion("type", [
   RecommendationSend,
   JobsList,
   JobCancel,
+  MessagesHistory,
 ]);
 export type ClientMessage = z.infer<typeof ClientMessage>;
 
@@ -331,6 +335,10 @@ export const Welcome = z.object({
   status: Status.omit({ type: true, id: true }),
   /** What to pick up after a reconnect (decision 8); later features add their fields. */
   restore: z.object({}).catchall(z.unknown()),
+  /** The codebase's name, e.g. for the default folder of a developer's copy (host 0005). */
+  codebase: z.string().max(200).optional(),
+  /** The newest desktop app the host serves, absent if none is published (client 0004 decision 9). */
+  app: z.object({ version: z.string().max(40) }).optional(),
 });
 
 export const RefusedReason = z.enum([
@@ -499,6 +507,8 @@ export const Command = z.object({
   commit: z.string().regex(/^[0-9a-f]{40}$/),
   /** Who asked and why, shown to the developer. */
   why: z.string().max(2000),
+  /** What the codebase's commands need, from huddle.json (client 0004 decision 12), e.g. {"java": ">=17"}. */
+  requires: z.record(z.string().max(40), z.string().max(40)).optional(),
 });
 
 export const CommandCancel = z.object({ type: z.literal("command.cancel"), id, commandId: CommandId });
@@ -525,6 +535,25 @@ export const Jobs = z.object({ type: z.literal("jobs"), id, replyTo, jobs: z.arr
 
 export const Activity = z.object({ type: z.literal("activity"), id, replyTo, entries: z.array(ActivityEntry) });
 
+/** The owner published a new desktop app (client 0004 decisions 9, 11). */
+export const AppAvailable = z.object({ type: z.literal("app.available"), id, version: z.string().max(40) });
+
+/** One entry of the conversation with the lead: a message (optionally about a question) or a clarification. */
+export const HistoryEntry = z.object({
+  kind: z.enum(["message", "clarification"]),
+  /** The message or clarification id. */
+  ref: z.number().int().positive(),
+  at: z.iso.datetime(),
+  text: z.string(),
+  reply: z.string().nullable(),
+  repliedAt: z.iso.datetime().nullable(),
+  questionId: QuestionId.nullable(),
+  /** The question's text, for a clarification or a message about a question. */
+  question: z.string().nullable(),
+});
+export type HistoryEntry = z.infer<typeof HistoryEntry>;
+export const Messages = z.object({ type: z.literal("messages"), id, replyTo, entries: z.array(HistoryEntry) });
+
 export const HostMessage = z.discriminatedUnion("type", [
   Welcome,
   Refused,
@@ -550,6 +579,8 @@ export const HostMessage = z.discriminatedUnion("type", [
   CommandCancel,
   RecommendationOutcome,
   Jobs,
+  AppAvailable,
+  Messages,
 ]);
 export type HostMessage = z.infer<typeof HostMessage>;
 

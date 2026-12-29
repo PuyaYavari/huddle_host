@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // huddle-host: start the host for a codebase, or manage invites from the host machine.
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { SdkAgentRunner } from "./agent.js";
+import { AppReleases, KEEP_BUILDS } from "./apps.js";
 import { CommandCenter } from "./commands.js";
 import { Coordinator } from "./coordinator.js";
 import { BuildQueue } from "./jobs.js";
@@ -21,6 +23,8 @@ const USAGE = `Usage:
   huddle-host invite --name <name> [--role developer|owner]   invite a new developer (the first owner too)
   huddle-host invite --for <name>                             a new device for an existing developer
   huddle-host developers                                      list developers
+  huddle-host publish-app [--from <folder>]                   publish the desktop app built with \`npm run dist\` in client/
+                                                              (default --from: the client's release folder next to this host)
   --lead          run the Claude lead and builder (host config: <data>/host.json)
   --lead-console  type the lead's actions yourself, for trying things
 Common: --codebase <dir> (default: the current folder), --data <dir> (default: a Huddle folder per codebase)`;
@@ -38,6 +42,7 @@ const { values, positionals } = parseArgs({
     name: { type: "string" },
     role: { type: "string" },
     for: { type: "string" },
+    from: { type: "string" },
     help: { type: "boolean", short: "h" },
   },
 });
@@ -83,7 +88,7 @@ switch (command) {
       }
     }
     const desk = new Desk({ store, codebase, handOnMs, ageLimitMs });
-    const host = new Host({ store, listen, log, desk, codebase });
+    const host = new Host({ store, listen, log, desk, codebase, app: new AppReleases(dataDir) });
     // Host 0004: commands to clients, the build queue, recommended changes.
     const send = (id: number, m: Record<string, unknown> & { type: string }) => host.sendTo(id, m as never);
     const commands = new CommandCenter({ store, codebase, dataDir, send, log });
@@ -144,6 +149,20 @@ switch (command) {
   case "developers": {
     for (const d of store.developers()) {
       console.log(`${d.name}  ${d.role}${d.revoked ? "  (revoked)" : ""}  last seen ${d.lastSeenAt ?? "never"}`);
+    }
+    store.close();
+    break;
+  }
+  case "publish-app": {
+    // The client's electron-builder output, next to this host: <Huddle>/client/release (host 0005).
+    const here = dirname(fileURLToPath(import.meta.url));
+    const from = resolve(values.from ?? join(here, "..", "..", "..", "client", "release"));
+    try {
+      const r = new AppReleases(dataDir).publish(from);
+      console.log(`Published Huddle ${r.version} (${r.installer}); the last ${KEEP_BUILDS} builds are kept.`);
+      console.log(`Connected apps are told within a few seconds if the host is running. Download page: http://<this machine's Tailscale address>:${DEFAULT_PORT}/download`);
+    } catch (e) {
+      fail((e as Error).message);
     }
     store.close();
     break;

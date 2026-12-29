@@ -8,7 +8,7 @@ import type { ClientMessage } from "@huddle/protocol";
 import { git } from "./git.js";
 import type { HostExtension } from "./host.js";
 import { silentLogger, type Logger } from "./log.js";
-import { resolveCommand } from "./shared.js";
+import { readShared, resolveCommand } from "./shared.js";
 import type { Developer, Store } from "./store.js";
 
 export interface CommandOutcome {
@@ -78,6 +78,8 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
     const dev = this.store.developerByName(spec.developer);
     if (!dev || dev.revoked) throw new Error(`no developer named ${spec.developer}`);
     const cmd = resolveCommand(this.codebase, spec.command);
+    // What the codebase's commands need; the client checks it before running (client 0004 decision 12).
+    const requires = readShared(this.codebase).requires;
     let commit = spec.commit;
     if (!commit) {
       const head = await git(this.codebase, ["rev-parse", "HEAD"]);
@@ -105,6 +107,7 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
       files: cmd.files ?? [],
       commit,
       why: spec.why,
+      ...(requires ? { requires } : {}),
     });
     if (!sent) {
       this.db.prepare("UPDATE commands SET state = 'lost', error = 'not connected' WHERE id = ?").run(id);

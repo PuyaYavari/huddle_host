@@ -15,6 +15,8 @@ export interface SharedConfig {
   commands: Record<string, NamedCommand>;
   handOnMinutes?: number;
   ageLimitMinutes?: number;
+  /** What the commands need on a developer's machine: a known tool and a minimum version, e.g. {"java": ">=17"} (client 0004 decision 12). */
+  requires?: Record<string, string>;
 }
 
 export function readShared(codebase: string): SharedConfig {
@@ -31,8 +33,13 @@ export function readShared(codebase: string): SharedConfig {
       ...(Array.isArray(o.files) ? { files: o.files.filter((f): f is string => typeof f === "string") } : {}),
     };
   }
+  const requires: Record<string, string> = {};
+  if (raw.requires && typeof raw.requires === "object") {
+    for (const [tool, v] of Object.entries(raw.requires as Record<string, unknown>)) if (typeof v === "string" && v.trim()) requires[tool] = v.trim();
+  }
   return {
     commands,
+    ...(Object.keys(requires).length ? { requires } : {}),
     ...(typeof raw.handOnMinutes === "number" ? { handOnMinutes: raw.handOnMinutes } : {}),
     ...(typeof raw.ageLimitMinutes === "number" ? { ageLimitMinutes: raw.ageLimitMinutes } : {}),
   };
