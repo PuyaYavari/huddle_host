@@ -96,6 +96,7 @@ switch (command) {
       coordinator = new Coordinator({ store, desk, host, runner, codebase, log, ...(cfg.leadContextLimit ? { leadContextLimit: cfg.leadContextLimit } : {}) });
       host.attachApprovals({ pending: () => coordinator!.pendingApprovals(), decide: (id, ok, note) => coordinator!.decideApproval(id, ok, note) });
       coordinator.start();
+      coordinator.event("The host started. Check the feature index, the docs and the open questions (read_queue), and carry on with whatever is due.");
       log("info", `lead: ${cfg.billing === "subscription" ? "Claude subscription (claude login)" : "API key"}${cfg.model ? `, model ${cfg.model}` : ""}`);
     }
     const shutdown = async () => {

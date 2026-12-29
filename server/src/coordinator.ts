@@ -325,7 +325,8 @@ export class Coordinator {
         "UPDATE sessions SET sdk_session_id = COALESCE(?, sdk_session_id), input_tokens = ?, output_tokens = ?, context_tokens = ?, cost_usd = ? WHERE id = ?",
       )
       .run(result.sessionId, result.inputTokens, result.outputTokens, result.contextTokens, result.costUsd, sessionId);
-    this.log("info", `${role} turn: ${result.inputTokens} in / ${result.outputTokens} out tokens, context ${result.contextTokens}, ~$${result.costUsd.toFixed(3)}${result.error ? `, ${result.error}` : ""}`);
+    // The SDK reports a resumed session's usage cumulatively: these are session totals.
+    this.log("info", `${role} turn done; session so far: ${result.inputTokens} in / ${result.outputTokens} out tokens, ~$${result.costUsd.toFixed(3)} at API prices; context now ${result.contextTokens}${result.error ? `; ${result.error}` : ""}`);
     return result;
   }
 

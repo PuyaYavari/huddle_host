@@ -34,6 +34,8 @@ Uses the command messages of host 0001 (`state.query`/`state.reply`, `command`, 
 ```
 
 ## Decisions
+*Also built here (host 0003 decision 13):* the builder tools `queue_build` and `client_command`, and the recommended-change tools `review_recommendation` (lead) and `decide_recommendation` (builder), which use the `recommendations` table host 0003 made.
+
 | # | Decision | Why |
 |---|---|---|
 | 1 | **Read-only git over HTTP on the host's own server:** the same server and port as the WebSocket serves git's smart HTTP protocol, fetch only, checking the client's token. Dropped: `git daemon` (separate port, no login of its own) | Recommended and chosen by the user (2026-12-30) |

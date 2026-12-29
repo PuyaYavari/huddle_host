@@ -22,13 +22,14 @@ Carried over from product feature 0001 (decision numbers refer to it):
 | Tool | What it does |
 |---|---|
 | `ask` | add questions to the store: topic, text, options (recommended first), multi-select, group, links (host 0002 decision 3) |
-| `rewrite_question` / `drop_question` | change or drop a held or open question (host 0002 decision 8) |
+| `rewrite_question` / `release_question` / `drop_question` | change, release (a held one whose links are answered) or drop a question (host 0002 decision 8) |
 | `reply_clarification` / `reply_message` | answer a "question about this" or a message to the lead (host 0002 decisions 10, 14) |
 | `mark_collision` | name two contradicting answers (host 0002 decision 7) |
-| `read_answers` / `read_topic_state` | answers, open questions, who works on a topic |
+| `read_answers` / `read_topic_state` / `read_queue` | answers, a topic's claimers, members and questions, the open questions |
 | `start_builder` | start the builder for an agreed project feature (queued if one runs) |
-| `answer_builder` | reply to the builder's question |
-| `review_recommendation` | give the lead's view on a recommended change (decisions it touches) |
+| `answer_builder` | reply to the builder's question, saying how it was handled |
+| `build_feedback` | after a developer tried the builder's feature: confirmed, or what to fix |
+| `review_recommendation` | give the lead's view on a recommended change (decisions it touches); **built with host 0004** (decision 13) |
 | `request_approval` | ask the owner for an outward step not handed over (decision 4) |
 | `commit_docs` | commit (and push, per the codebase's rules) doc changes |
 
@@ -36,10 +37,11 @@ Carried over from product feature 0001 (decision numbers refer to it):
 | Tool | What it does |
 |---|---|
 | `ask_lead` | send a question to the lead and wait (decision 5) |
-| `queue_build` | put a build or test run in the host's queue and wait for the result (host 0004) |
-| `client_command` | ask the lead to have a client try something (host 0004, client 0003) |
-| `decide_recommendation` | accept or reject a recommended change, with the reason (decision 6) |
-| `report_progress` / `report_done` | tell the lead what was built, for the docs (decision 3) |
+| `queue_build` | put a build or test run in the host's queue and wait for the result; **built with host 0004** (decision 13) |
+| `client_command` | ask the lead to have a client try something; **built with host 0004** (decision 13) |
+| `decide_recommendation` | accept or reject a recommended change, with the reason (decision 6); **built with host 0004** (decision 13) |
+| `report_progress` / `report_done` | tell the lead what was built, for the docs (decision 3); `report_done` waits for a developer's feedback |
+| `request_approval` | as the lead's |
 | `commit_code` | commit (and push, per the codebase's rules) code changes |
 
 ## Decisions
@@ -56,6 +58,7 @@ Carried over from product feature 0001 (decision numbers refer to it):
 | 10 | **A builder question that would change an agreed doc:** the builder waits; the lead routes it to whoever gave the affected answers (or the claimer), updates the doc with the new decision, then answers the builder. Dropped: the builder deciding and the lead recording it afterwards | Recommended and chosen by the user (2026-12-30) |
 | 11 | **A fresh lead at a context size threshold** (configurable), only between turns, never mid-task; the new lead gets a short hand-over from the old one plus the store and docs. Dropped: daily at a quiet time | Recommended and chosen by the user (2026-12-30) |
 | 12 | **Testing:** tool and message-flow tests with a scripted fake agent (no Claude usage); a dry run of a real lead and builder on a small sample repo (a toy feature with two clients, build, a recommended change); a real try on PuyaCraft by Puya and Adrian | Recommended and chosen by the user (2026-12-30) |
+| 13 | **The tools that depend on host 0004 are built with it:** `queue_build`, `client_command`, `review_recommendation` and `decide_recommendation` need 0004's build queue, client commands and change transfer. Until then the builder runs builds and tests itself (Bash in the host's clone) and the lead asks a developer, with an `ask` question, to try a feature | The implementation reached them before 0004 existed; the user chose to move them (2026-12-29) |
 | 4 | **Permissions:** the host's Claude edits and builds freely in the host's clone; pushes, releases and other outward steps follow what the codebase's CLAUDE.md hands over (e.g. PuyaCraft hands over claims and feature branches); anything else becomes an approval request in the owner's client. Dropped: asking the owner before every push | Recommended and chosen by the user (2026-12-30) |
 
 ## Database
@@ -63,7 +66,8 @@ Adds to the host's store (host 0002):
 - **sessions:** role (lead / builder), feature (builder), Agent SDK session id, started, ended, reason ended, tokens and cost (product decision 27).
 - **builder_queue:** agreed project features waiting for a builder, in order.
 - **builder_questions:** question from the builder, the lead's handling (answered from docs / clarified / routed to a client as question id / written into docs as open), the answer, times.
-- **recommendations:** sender, base commit, diff, note, state (received / reviewing / accepted / rejected), reason, the resulting commit.
+- **approvals:** who asked (lead / builder), what, why, state (waiting / approved / declined), the owner's note, times (decision 4).
+- **recommendations** (table made now, used from host 0004): sender, base commit, diff, note, state (received / reviewing / accepted / rejected), reason, the resulting commit.
 
 ## Open questions
 None.
@@ -72,7 +76,24 @@ None.
 See decision 12.
 
 ## Implementation notes
-Not built yet.
+Built 2026-12-29 (TypeScript, `@anthropic-ai/claude-agent-sdk`):
+- **`agent.ts`:** `AgentRunner` (one turn: prompt, resume id, tools, instructions, guard) and `SdkAgentRunner`. The Huddle tools are an in-process MCP server named `huddle` (`mcp__huddle__*`). The Claude Code system prompt is used, plus the role's instructions, and the codebase's CLAUDE.md is loaded (`settingSources: ['project']`). Permissions are bypassed, with a PreToolUse hook that enforces ownership. AskUserQuestion and plan mode are disabled: questions go through `ask`. With `billing: subscription` it removes `ANTHROPIC_API_KEY` from the session's environment so the claude.ai login is used. It reads the SDK's `rate_limit_event` / result for usage limits, tokens and cost.
+- **`coordinator.ts`:** the lead loop (desk events and builder events debounced into one turn; `git pull --ff-only` first when the clone tracks a remote; resumed session; a fresh lead with a hand-over past `leadContextLimit`, default 200k tokens). The builder queue runs one builder at a time; `ask_lead`, `report_done` and `request_approval` are tool calls that wait on promises. At a usage limit it pauses the host (`host.setState('paused')`), keeps the events and resumes at the reset time (or after 15 min). After a restart: waiting approvals are declined ("the host restarted"), lost builder questions are marked, and a builder that was building is resumed and told so.
+- **`ownership.ts`:** the lead edits Markdown only, the builder everything else, both inside the codebase. Bash git writes (commit, push, reset --hard, rebase, merge…) are refused with a pointer to the commit tools.
+- **`git.ts`:** `commit_docs` / `commit_code` commit only the role's own files (submodule pointers count for both) in the repo they name. A push needs the CLAUDE.md rule that hands it over quoted in `handedOverBy`, or an approved `approvalId`.
+- **Approvals:** protocol 1.3 `approval` / `approval.decision`. The host sends waiting ones to the owner on connect. The client shows an approval screen (approve, decline, approve with a note).
+- **CLI:** `huddle-host start --lead` runs the coordinator. The host-only config is `<data>/host.json`: `billing` (`subscription` default, or `apiKey`), `model`, `leadContextLimit`. `--lead-console` stays for trying things by hand.
+- Store migration 4: sessions, builder_queue, builder_questions, recommendations, approvals.
+- Tests: `coordinator.test.ts` (14, scripted fake agent: event batching, resume and usage, desk events, usage-limit pause, fresh lead, builder ask/done/confirm, one builder at a time, stopped builder, approvals, push refusal, restart, ownership, commits in a temp repo); approval round-trips in the protocol tests; the approval screen in the client UI tests.
+- **The lead is woken when the host starts** ("The host started…" event from the CLI), so it picks up what's due on a fresh codebase and after a restart (found in the dry run).
+- **Dry run (2026-12-29),** on a sample codebase (a Node "greet" tool, one feature under discussion), subscription billing, model claude-opus-5-6. Puya watched with a client as owner; a scripted "Adrian" answered with the recommended options. The lead:
+  - read CLAUDE.md and the feature, and asked 3 questions in one batch;
+  - wrote the answers into the doc, set it Agreed and committed (docs only);
+  - started the builder, which built `greet.js` and its tests and committed (code only), then called `report_done`;
+  - asked Adrian to try it, and also asked about a case nobody had decided (several words); the new decision went back to the builder through `build_feedback`;
+  - after the second try was confirmed, the builder ended and the lead set the feature Done.
+
+  That was 7 commits in about 2.5 minutes, roughly $1 at API prices (lead $0.70, builder $0.30). The SDK reports a resumed session's usage cumulatively, so the log shows session totals.
 
 ## Commits
 | Commit | Date | Release | Change |
