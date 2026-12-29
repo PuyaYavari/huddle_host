@@ -1,4 +1,9 @@
+import { PROTOCOL_VERSION } from "@huddle/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Desk } from "../src/desk.js";
 import { Host } from "../src/host.js";
 import { isAllowedRemote, isTailscale } from "../src/net.js";
 import { Store } from "../src/store.js";
@@ -103,7 +108,7 @@ describe("joining and signing in", () => {
     const c = await client();
     c.hello("x", "0.9");
     const r = await c.next("refused");
-    expect(r).toMatchObject({ reason: "version_mismatch", update: "client", hostVersion: "1.0" });
+    expect(r).toMatchObject({ reason: "version_mismatch", update: "client", hostVersion: PROTOCOL_VERSION });
 
     const d = await client();
     d.join("x", "2.0");
@@ -269,5 +274,98 @@ describe("network", () => {
     expect(isAllowedRemote("100.128.0.1")).toBe(false);
     expect(isAllowedRemote(undefined)).toBe(false);
     expect(isTailscale("8.8.8.8")).toBe(false);
+  });
+});
+
+describe("questions over the wire (host 0002)", () => {
+  let desk: Desk;
+  beforeEach(async () => {
+    await host.stop();
+    desk = new Desk({ store, codebase: mkdtempSync(join(tmpdir(), "huddle-cb-")) });
+    await startHost({ desk });
+  });
+
+  it("gets a batch on request, submits with 'next', and is told what's waiting", async () => {
+    const { c } = await joinAs("Adrian");
+    expect(await c.next("waiting")).toMatchObject({ count: 0 });
+    const q1 = desk.ask({ topic: "general", text: "One?", options: ["Yes", "No"] });
+    const q2 = desk.ask({ topic: "general", text: "Two?", options: ["Yes", "No"] });
+    await c.next("waiting", (w) => w.count === 2);
+    const b = await c.request({ type: "batch.request" }, "batch");
+    expect(b.questions.map((q) => q.id)).toEqual([q1]);
+    const id = c.send({ type: "batch.answers", batchId: b.batchId, answers: [{ kind: "answer", questionId: q1, choices: [1] }], next: true });
+    await c.next("ok", (m) => m.replyTo === id);
+    const b2 = await c.next("batch");
+    expect(b2.questions.map((q) => q.id)).toEqual([q2]);
+    expect(desk.answers()[0]).toMatchObject({ answer: "No", by: "Adrian" });
+  });
+
+  it("answers batch.none when nothing waits, and refuses a bad submit with an error", async () => {
+    const { c } = await joinAs("Adrian");
+    await c.request({ type: "batch.request" }, "batch.none");
+    expect(await c.request({ type: "batch.answers", batchId: 99, answers: [{ kind: "pass", questionId: 1 }], next: false }, "error")).toMatchObject({ code: "conflict" });
+  });
+
+  it("re-sends the open batch after a reconnect (host 0001 decision 8)", async () => {
+    const { c, token } = await joinAs("Adrian");
+    const q = desk.ask({ topic: "general", text: "Still there?", options: ["Yes", "No"] });
+    const b = await c.request({ type: "batch.request" }, "batch");
+    c.close();
+    await c.closed;
+    const again = await client();
+    again.hello(token);
+    await again.next("welcome");
+    const restored = await again.next("batch");
+    expect(restored).toMatchObject({ batchId: b.batchId, questions: [{ id: q }] });
+  });
+
+  it("sends clarification replies and lead replies, and runs a collision to the owner", async () => {
+    const { c: owner } = await joinAs("Puya", "owner");
+    const { c: dev } = await joinAs("Adrian");
+    const q = desk.ask({ topic: "general", text: "Unclear?", options: ["Yes", "No"] });
+    const b = await dev.request({ type: "batch.request" }, "batch");
+    let clarId = 0;
+    desk.once("clarification", (cl) => (clarId = cl.id));
+    await dev.request({ type: "question.clarify", batchId: b.batchId, questionId: q, text: "Meaning?" }, "ok");
+    desk.replyClarification(clarId, "This.");
+    expect((await dev.next("batch.updated")).question.clarifications).toEqual([{ id: clarId, text: "Meaning?", reply: "This." }]);
+
+    let msgId = 0;
+    desk.once("message", (m) => (msgId = m.id));
+    await dev.request({ type: "lead.message", text: "By the way" }, "ok");
+    desk.replyMessage(msgId, "Noted");
+    expect(await dev.next("lead.reply")).toMatchObject({ reply: "Noted" });
+
+    await dev.request({ type: "batch.answers", batchId: b.batchId, answers: [{ kind: "answer", questionId: q, choices: [0] }], next: false }, "ok");
+    const q2 = desk.ask({ topic: "general", text: "Other side?", options: ["Yes", "No"] });
+    const ob = await owner.request({ type: "batch.request" }, "batch");
+    await owner.request({ type: "batch.answers", batchId: ob.batchId, answers: [{ kind: "answer", questionId: q2, choices: [1] }], next: false }, "ok");
+    const [ownerAnswer, devAnswer] = desk.answers();
+    const cid = desk.markCollision(devAnswer!.answerId, ownerAnswer!.answerId, "they contradict");
+    const col = await dev.next("collision");
+    expect(col).toMatchObject({ role: "side", a: { by: "Adrian" } });
+    await owner.next("collision", (m) => m.role === "side");
+    await dev.request({ type: "collision.choice", collisionId: cid, choice: "mine" }, "ok");
+    await owner.request({ type: "collision.choice", collisionId: cid, choice: "mine" }, "ok");
+    await owner.next("collision", (m) => m.role === "owner");
+    expect(await dev.request({ type: "collision.decide", collisionId: cid, text: "x" }, "error")).toMatchObject({ code: "not_allowed" });
+    await owner.request({ type: "collision.decide", collisionId: cid, answerId: devAnswer!.answerId }, "ok");
+    expect(await dev.next("collision.settled")).toMatchObject({ how: "owner", outcome: "Yes" });
+  });
+
+  it("gives the owner the queue, hand-on and activity; refuses them to developers", async () => {
+    const { c: owner } = await joinAs("Puya", "owner");
+    const { c: dev } = await joinAs("Adrian");
+    const q = desk.ask({ topic: "general", text: "Who?", options: ["Me", "You"] });
+    const b = await dev.request({ type: "batch.request" }, "batch");
+    const queue = await owner.request({ type: "queue.list" }, "queue");
+    expect(queue.questions).toMatchObject([{ id: q, state: "assigned", assignedTo: "Adrian" }]);
+    expect(await dev.request({ type: "queue.list" }, "error")).toMatchObject({ code: "not_allowed" });
+    await owner.request({ type: "question.handOn", questionId: q, to: "Puya" }, "ok");
+    expect(await dev.next("batch.withdrawn")).toMatchObject({ batchId: b.batchId, questionIds: [q] });
+    const ob = await owner.request({ type: "batch.request" }, "batch");
+    expect(ob.questions[0]!.context!.note).toBe("Handed on by the owner from Adrian");
+    const act = await owner.request({ type: "activity.list", limit: 2 }, "activity");
+    expect(act.entries.map((e) => e.kind)).toEqual(["delivered", "handed on"]);
   });
 });

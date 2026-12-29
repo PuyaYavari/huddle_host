@@ -28,6 +28,118 @@ const MIGRATIONS: string[] = [
      expires_at TEXT NOT NULL,
      used_at TEXT
    );`,
+  // host 0002: questions, routing, batches, answers, clarifications, messages, collisions, activity.
+  `CREATE TABLE topics (
+     id INTEGER PRIMARY KEY,
+     path TEXT NOT NULL UNIQUE,
+     last_claimers TEXT
+   );
+   CREATE TABLE topic_members (
+     topic_id INTEGER NOT NULL REFERENCES topics(id),
+     developer_id INTEGER NOT NULL REFERENCES developers(id),
+     first_answered_at TEXT NOT NULL,
+     PRIMARY KEY (topic_id, developer_id)
+   );
+   CREATE TABLE questions (
+     id INTEGER PRIMARY KEY,
+     topic_id INTEGER NOT NULL REFERENCES topics(id),
+     text TEXT NOT NULL,
+     options TEXT NOT NULL,
+     multi_select INTEGER NOT NULL DEFAULT 0,
+     group_key TEXT,
+     state TEXT NOT NULL CHECK (state IN ('held', 'review', 'open', 'assigned', 'answered', 'dropped')),
+     target_id INTEGER REFERENCES developers(id),
+     target_since TEXT,
+     skipped_by INTEGER REFERENCES developers(id),
+     context_note TEXT,
+     batch_id INTEGER,
+     created_by TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     opened_at TEXT,
+     answered_at TEXT
+   );
+   CREATE INDEX questions_state ON questions(state);
+   CREATE TABLE question_links (
+     question_id INTEGER NOT NULL REFERENCES questions(id),
+     depends_on INTEGER NOT NULL REFERENCES questions(id),
+     PRIMARY KEY (question_id, depends_on)
+   );
+   CREATE TABLE question_excludes (
+     question_id INTEGER NOT NULL REFERENCES questions(id),
+     developer_id INTEGER NOT NULL REFERENCES developers(id),
+     PRIMARY KEY (question_id, developer_id)
+   );
+   CREATE TABLE batches (
+     id INTEGER PRIMARY KEY,
+     developer_id INTEGER NOT NULL REFERENCES developers(id),
+     delivered_at TEXT NOT NULL,
+     submitted_at TEXT,
+     withdrawn_at TEXT,
+     paused_ms INTEGER NOT NULL DEFAULT 0,
+     paused_since TEXT
+   );
+   CREATE TABLE batch_questions (
+     batch_id INTEGER NOT NULL REFERENCES batches(id),
+     question_id INTEGER NOT NULL REFERENCES questions(id),
+     position INTEGER NOT NULL,
+     removed INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (batch_id, question_id)
+   );
+   CREATE TABLE answers (
+     id INTEGER PRIMARY KEY,
+     question_id INTEGER NOT NULL REFERENCES questions(id),
+     batch_id INTEGER NOT NULL REFERENCES batches(id),
+     developer_id INTEGER NOT NULL REFERENCES developers(id),
+     kind TEXT NOT NULL CHECK (kind IN ('answer', 'skip', 'pass')),
+     choices TEXT,
+     other TEXT,
+     reason TEXT,
+     summary TEXT NOT NULL,
+     at TEXT NOT NULL
+   );
+   CREATE TABLE clarifications (
+     id INTEGER PRIMARY KEY,
+     question_id INTEGER NOT NULL REFERENCES questions(id),
+     batch_id INTEGER NOT NULL REFERENCES batches(id),
+     developer_id INTEGER NOT NULL REFERENCES developers(id),
+     text TEXT NOT NULL,
+     reply TEXT,
+     asked_at TEXT NOT NULL,
+     replied_at TEXT
+   );
+   CREATE TABLE messages_to_lead (
+     id INTEGER PRIMARY KEY,
+     developer_id INTEGER NOT NULL REFERENCES developers(id),
+     question_id INTEGER REFERENCES questions(id),
+     text TEXT NOT NULL,
+     reply TEXT,
+     sent_at TEXT NOT NULL,
+     replied_at TEXT,
+     reply_delivered INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE TABLE collisions (
+     id INTEGER PRIMARY KEY,
+     answer_a INTEGER NOT NULL REFERENCES answers(id),
+     answer_b INTEGER NOT NULL REFERENCES answers(id),
+     note TEXT NOT NULL,
+     state TEXT NOT NULL CHECK (state IN ('asking', 'owner', 'settled')),
+     choice_a TEXT,
+     choice_b TEXT,
+     outcome TEXT,
+     how TEXT,
+     created_at TEXT NOT NULL,
+     settled_at TEXT
+   );
+   CREATE TABLE activity (
+     id INTEGER PRIMARY KEY,
+     at TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     developer_id INTEGER REFERENCES developers(id),
+     question_id INTEGER REFERENCES questions(id),
+     text TEXT NOT NULL
+   );`,
+  // host 0002: a clarification reply is delivered even after its batch was submitted (found in the live try).
+  `ALTER TABLE clarifications ADD COLUMN reply_delivered INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;
@@ -148,6 +260,11 @@ export class Store {
 
   developerByName(name: string): Developer | null {
     const r = this.db.prepare("SELECT * FROM developers WHERE name = ?").get(name) as Row | undefined;
+    return r ? toDeveloper(r) : null;
+  }
+
+  developerById(id: number): Developer | null {
+    const r = this.db.prepare("SELECT * FROM developers WHERE id = ?").get(id) as Row | undefined;
     return r ? toDeveloper(r) : null;
   }
 

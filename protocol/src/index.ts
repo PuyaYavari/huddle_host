@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 /** "major.minor". A different major refuses the connection; a newer minor only adds. */
-export const PROTOCOL_VERSION = "1.0";
+export const PROTOCOL_VERSION = "1.2";
 
 /** The host checks a client's version when it says hello or joins (decision 7). */
 export function checkVersion(
@@ -38,6 +38,86 @@ const Version = z.string().regex(/^\d+\.\d+$/);
 
 export const HostState = z.enum(["running", "paused", "shutting_down"]);
 export const OnlineDeveloper = z.object({ name: DeveloperName, role: Role });
+
+// ---- questions and answers (host 0002) -------------------------------------
+
+export const OTHER_MAX = 4000; // host 0002 decision 13
+const Text = z.string().trim().min(1).max(OTHER_MAX);
+const QuestionId = z.number().int().positive();
+
+export const QuestionOption = z.object({
+  label: z.string().trim().min(1).max(200),
+  description: z.string().max(1000).optional(),
+});
+
+/** What someone else answered, shown as context or in a collision. */
+export const AnswerView = z.object({
+  answerId: z.number().int().positive(),
+  questionId: QuestionId,
+  question: z.string(),
+  answer: z.string(),
+  by: DeveloperName,
+  at: z.iso.datetime(),
+});
+export type AnswerView = z.infer<typeof AnswerView>;
+
+export const Clarification = z.object({
+  id: z.number().int().positive(),
+  text: z.string(),
+  reply: z.string().nullable(),
+});
+
+/** A question as a developer sees it. The first option is the recommended one. */
+export const QuestionView = z.object({
+  id: QuestionId,
+  topic: z.string(),
+  text: z.string(),
+  options: z.array(QuestionOption).min(1),
+  multiSelect: z.boolean(),
+  /** For a handed-on, passed or follow-up question: why it came to you and what was answered before (decision 16). */
+  context: z
+    .object({
+      note: z.string().optional(),
+      related: z.array(AnswerView),
+    })
+    .optional(),
+  clarifications: z.array(Clarification),
+});
+export type QuestionView = z.infer<typeof QuestionView>;
+
+/** How one question of a batch was handled (host 0002 decision 9). */
+export const AnswerInput = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("answer"),
+    questionId: QuestionId,
+    /** Indexes into the options; empty only with Other. */
+    choices: z.array(z.number().int().nonnegative()),
+    other: Text.optional(),
+  }),
+  z.object({ kind: z.literal("skip"), questionId: QuestionId, reason: z.string().trim().min(1).max(500) }),
+  z.object({ kind: z.literal("pass"), questionId: QuestionId, reason: z.string().trim().max(500).optional() }),
+]);
+export type AnswerInput = z.infer<typeof AnswerInput>;
+
+export const QueueEntry = z.object({
+  id: QuestionId,
+  topic: z.string(),
+  text: z.string(),
+  state: z.enum(["held", "review", "open", "assigned"]),
+  assignedTo: DeveloperName.nullable(),
+  /** For whom it's kept (a follow-up or a skipped question). */
+  target: DeveloperName.nullable(),
+  waitingSince: z.iso.datetime(),
+  heldOn: z.array(QuestionId),
+});
+
+export const ActivityEntry = z.object({
+  at: z.iso.datetime(),
+  kind: z.string(),
+  developer: DeveloperName.nullable(),
+  questionId: QuestionId.nullable(),
+  text: z.string(),
+});
 
 // ---- client → host ----------------------------------------------------------
 
@@ -83,6 +163,56 @@ export const StateReply = z.object({
   error: z.string().max(500).optional(),
 });
 
+/** "Get next question batch" (product decision 21). */
+export const BatchRequest = z.object({ type: z.literal("batch.request"), id });
+
+export const BatchAnswers = z.object({
+  type: z.literal("batch.answers"),
+  id,
+  batchId: z.number().int().positive(),
+  answers: z.array(AnswerInput).min(1),
+  /** "Submit and get next batch". */
+  next: z.boolean(),
+});
+
+/** "Question about this" (host 0002 decision 10). */
+export const QuestionClarify = z.object({
+  type: z.literal("question.clarify"),
+  id,
+  batchId: z.number().int().positive(),
+  questionId: QuestionId,
+  text: Text,
+});
+
+/** Free text to the lead, any time (host 0002 decision 14). */
+export const LeadMessage = z.object({ type: z.literal("lead.message"), id, text: Text, questionId: QuestionId.optional() });
+
+/** A side of a collision: keep my answer, take theirs, or leave it to the owner (product decision 9). */
+export const CollisionChoice = z.object({
+  type: z.literal("collision.choice"),
+  id,
+  collisionId: z.number().int().positive(),
+  choice: z.enum(["mine", "theirs", "owner"]),
+});
+
+/** Owner: settles a collision with one of the two answers or a text of their own. */
+export const CollisionDecide = z
+  .object({
+    type: z.literal("collision.decide"),
+    id,
+    collisionId: z.number().int().positive(),
+    answerId: z.number().int().positive().optional(),
+    text: Text.optional(),
+  })
+  .refine((m) => (m.answerId === undefined) !== (m.text === undefined), { message: "give either answerId or text" });
+
+export const QueueList = z.object({ type: z.literal("queue.list"), id });
+
+/** Owner: hand a question on by hand, to someone or back to routing (decision 12). */
+export const QuestionHandOn = z.object({ type: z.literal("question.handOn"), id, questionId: QuestionId, to: DeveloperName.optional() });
+
+export const ActivityList = z.object({ type: z.literal("activity.list"), id, limit: z.number().int().min(1).max(500).optional() });
+
 export const ClientMessage = z.discriminatedUnion("type", [
   Hello,
   Join,
@@ -90,6 +220,15 @@ export const ClientMessage = z.discriminatedUnion("type", [
   DeveloperRevoke,
   DevelopersList,
   StateReply,
+  BatchRequest,
+  BatchAnswers,
+  QuestionClarify,
+  LeadMessage,
+  CollisionChoice,
+  CollisionDecide,
+  QueueList,
+  QuestionHandOn,
+  ActivityList,
 ]);
 export type ClientMessage = z.infer<typeof ClientMessage>;
 
@@ -189,6 +328,74 @@ export const ErrorMessage = z.object({
   message: z.string().max(500),
 });
 
+export const Batch = z.object({
+  type: z.literal("batch"),
+  id,
+  replyTo: replyTo.optional(),
+  batchId: z.number().int().positive(),
+  questions: z.array(QuestionView).min(1),
+  deliveredAt: z.iso.datetime(),
+});
+
+export const BatchNone = z.object({ type: z.literal("batch.none"), id, replyTo: replyTo.optional() });
+
+/** A delivered batch was taken back (handed on after the timer, or by the owner). */
+export const BatchWithdrawn = z.object({
+  type: z.literal("batch.withdrawn"),
+  id,
+  batchId: z.number().int().positive(),
+  questionIds: z.array(QuestionId),
+  reason: z.string(),
+});
+
+/** A question in a delivered batch changed (rewritten by the lead, a clarification reply). */
+export const BatchUpdated = z.object({ type: z.literal("batch.updated"), id, batchId: z.number().int().positive(), question: QuestionView });
+
+/** How many questions you could get now (client 0002 decision 2). */
+export const Waiting = z.object({ type: z.literal("waiting"), id, count: z.number().int().nonnegative(), topics: z.number().int().nonnegative() });
+
+export const LeadReply = z.object({
+  type: z.literal("lead.reply"),
+  id,
+  messageId: z.number().int().positive(),
+  message: z.string(),
+  reply: z.string(),
+});
+
+export const Collision = z.object({
+  type: z.literal("collision"),
+  id,
+  collisionId: z.number().int().positive(),
+  note: z.string(),
+  /** For the two people: their own answer and the other one. For the owner: both, as a and b. */
+  role: z.enum(["side", "owner"]),
+  a: AnswerView,
+  b: AnswerView,
+});
+
+export const CollisionSettled = z.object({
+  type: z.literal("collision.settled"),
+  id,
+  collisionId: z.number().int().positive(),
+  outcome: z.string(),
+  how: z.enum(["agreed", "owner"]),
+});
+
+/** The lead's reply to a "question about this" whose batch is no longer open (submitted, handed on). */
+export const ClarificationReply = z.object({
+  type: z.literal("clarification.reply"),
+  id,
+  clarificationId: z.number().int().positive(),
+  questionId: QuestionId,
+  question: z.string(),
+  text: z.string(),
+  reply: z.string(),
+});
+
+export const Queue = z.object({ type: z.literal("queue"), id, replyTo, questions: z.array(QueueEntry) });
+
+export const Activity = z.object({ type: z.literal("activity"), id, replyTo, entries: z.array(ActivityEntry) });
+
 export const HostMessage = z.discriminatedUnion("type", [
   Welcome,
   Refused,
@@ -198,6 +405,17 @@ export const HostMessage = z.discriminatedUnion("type", [
   StateQuery,
   Ok,
   ErrorMessage,
+  Batch,
+  BatchNone,
+  BatchWithdrawn,
+  BatchUpdated,
+  Waiting,
+  LeadReply,
+  Collision,
+  CollisionSettled,
+  ClarificationReply,
+  Queue,
+  Activity,
 ]);
 export type HostMessage = z.infer<typeof HostMessage>;
 

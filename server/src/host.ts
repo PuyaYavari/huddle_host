@@ -18,6 +18,7 @@ import {
 import { WebSocket, WebSocketServer } from "ws";
 import { silentLogger, type Logger } from "./log.js";
 import { isAllowedRemote } from "./net.js";
+import { Desk, DeskError } from "./desk.js";
 import { Store, StoreError, type Developer } from "./store.js";
 
 export const DEFAULT_PORT = 7420;
@@ -39,6 +40,10 @@ export interface HostOptions {
   now?: () => Date;
   /** Filled by later features: what a developer gets back after a reconnect (decision 8). */
   restore?: (developer: Developer) => Record<string, unknown>;
+  /** Questions and routing (host 0002). Without it, question messages are refused. */
+  desk?: Desk;
+  /** How often the desk's hand-on sweep runs. */
+  sweepMs?: number;
 }
 
 interface Connection {
@@ -59,7 +64,9 @@ export interface HostEvents {
 export class Host extends EventEmitter<HostEvents> {
   private readonly store: Store;
   private readonly log: Logger;
-  private readonly opts: Required<Omit<HostOptions, "store" | "log" | "restore" | "listen">>;
+  private readonly opts: Required<Omit<HostOptions, "store" | "log" | "restore" | "listen" | "desk">>;
+  readonly desk: Desk | null;
+  private sweeper: NodeJS.Timeout | null = null;
   private readonly listenOn: { host: string; port: number }[];
   private readonly restore: (developer: Developer) => Record<string, unknown>;
   private readonly servers: Server[] = [];
@@ -79,12 +86,21 @@ export class Host extends EventEmitter<HostEvents> {
     this.log = options.log ?? silentLogger;
     this.listenOn = options.listen;
     this.restore = options.restore ?? (() => ({}));
+    this.desk = options.desk ?? null;
+    this.desk?.attach(
+      (developerId, message) => {
+        const conn = this.online.get(developerId);
+        if (conn) this.send(conn, message);
+      },
+      (developerId) => this.online.has(developerId),
+    );
     this.opts = {
       heartbeatMs: options.heartbeatMs ?? 15_000,
       deadAfterMs: options.deadAfterMs ?? 45_000,
       helloTimeoutMs: options.helloTimeoutMs ?? 10_000,
       queryTimeoutMs: options.queryTimeoutMs ?? 10_000,
       maxFailedJoins: options.maxFailedJoins ?? 10,
+      sweepMs: options.sweepMs ?? 15_000,
       now: options.now ?? (() => new Date()),
     };
   }
@@ -109,12 +125,22 @@ export class Host extends EventEmitter<HostEvents> {
       this.log("info", `listening on ws://${host}:${addr.port}/ws`);
     }
     this.heartbeat = setInterval(() => this.beat(), this.opts.heartbeatMs);
+    if (this.desk) {
+      this.sweeper = setInterval(() => {
+        try {
+          this.desk!.sweep();
+        } catch (e) {
+          this.log("error", `sweep failed: ${(e as Error).message}`);
+        }
+      }, this.opts.sweepMs);
+    }
     return bound;
   }
 
   async stop(): Promise<void> {
     this.setState("shutting_down");
     if (this.heartbeat) clearInterval(this.heartbeat);
+    if (this.sweeper) clearInterval(this.sweeper);
     // Wait until every socket has closed, so no close handler touches the store after this.
     await Promise.all(
       [...this.connections].map(
@@ -253,6 +279,58 @@ export class Host extends EventEmitter<HostEvents> {
         this.pendingQueries.delete(m.replyTo);
         return m.error !== undefined ? q.reject(new Error(m.error)) : q.resolve(m.state ?? {});
       }
+      default:
+        return this.deskMessage(conn, m);
+    }
+  }
+
+  /** Question messages (host 0002), handed to the desk. */
+  private deskMessage(conn: Connection, m: ClientMessage): void {
+    const desk = this.desk;
+    if (!desk) return this.reject(conn, m.id, "not_allowed", "this host has no question desk");
+    const me = conn.developer!;
+    const ownerOnly = ["collision.decide", "queue.list", "question.handOn", "activity.list"];
+    if (ownerOnly.includes(m.type) && !this.ownerOnly(conn, m.id)) return;
+    try {
+      switch (m.type) {
+        case "batch.request": {
+          const batch = desk.requestBatch(me.id);
+          return this.send(conn, batch ? { ...batch, replyTo: m.id } : { type: "batch.none", replyTo: m.id });
+        }
+        case "batch.answers": {
+          desk.submit(me.id, m.batchId, m.answers);
+          this.send(conn, { type: "ok", replyTo: m.id });
+          if (m.next) {
+            // "Submit and get next batch" (product decision 21).
+            const batch = desk.requestBatch(me.id);
+            this.send(conn, batch ?? { type: "batch.none" });
+          }
+          return;
+        }
+        case "question.clarify":
+          desk.clarify(me.id, m.batchId, m.questionId, m.text);
+          return this.send(conn, { type: "ok", replyTo: m.id });
+        case "lead.message":
+          desk.messageLead(me.id, m.text, m.questionId);
+          return this.send(conn, { type: "ok", replyTo: m.id });
+        case "collision.choice":
+          desk.collisionChoice(me.id, m.collisionId, m.choice);
+          return this.send(conn, { type: "ok", replyTo: m.id });
+        case "collision.decide":
+          desk.collisionDecide(m.collisionId, { answerId: m.answerId, text: m.text });
+          return this.send(conn, { type: "ok", replyTo: m.id });
+        case "queue.list":
+          return this.send(conn, { type: "queue", replyTo: m.id, questions: desk.queue() });
+        case "question.handOn":
+          desk.handOn(m.questionId, m.to);
+          return this.send(conn, { type: "ok", replyTo: m.id });
+        case "activity.list":
+          return this.send(conn, { type: "activity", replyTo: m.id, entries: desk.activity(m.limit ?? 50) });
+      }
+    } catch (e) {
+      if (e instanceof DeskError) return this.reject(conn, m.id, e.code, e.message);
+      this.log("error", `desk error: ${(e as Error).stack ?? e}`);
+      this.reject(conn, m.id, "bad_message", "the host couldn't do that");
     }
   }
 
@@ -319,6 +397,8 @@ export class Host extends EventEmitter<HostEvents> {
     });
     this.emit("online", developer);
     this.broadcastStatus(conn);
+    // Their open batch, collisions waiting on them, the lead's replies, the waiting count (decision 8).
+    this.desk?.connected(developer);
   }
 
   // ---- owner actions ----------------------------------------------------------
@@ -442,4 +522,8 @@ export class Host extends EventEmitter<HostEvents> {
   }
 }
 
-const KNOWN_TYPES = new Set(["hello", "join", "invite.create", "developer.revoke", "developers.list", "state.reply"]);
+const KNOWN_TYPES = new Set([
+  "hello", "join", "invite.create", "developer.revoke", "developers.list", "state.reply",
+  "batch.request", "batch.answers", "question.clarify", "lead.message", "collision.choice",
+  "collision.decide", "queue.list", "question.handOn", "activity.list",
+]);

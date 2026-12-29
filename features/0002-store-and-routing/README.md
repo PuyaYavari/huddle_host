@@ -1,6 +1,6 @@
 # Store and routing (host)
 
-**Status:** Agreed (2026-12-30; started 2026-12-29) · discussed together with client 0002 Question UI; the shared decisions are kept here · **Project:** host (`host/`)
+**Status:** Done (2026-12-29; agreed 2026-12-30) · discussed together with client 0002 Question UI; the shared decisions are kept here · **Project:** host (`host/`)
 **Related:** host 0003 Lead and workers
 **Product feature:** [0001 Core design](../../../features/0001-core-design/README.md)
 
@@ -17,7 +17,9 @@ Carried over from product feature 0001 (decision numbers refer to it):
 - Activity log for the owner: questions, answers, hand-ons, collisions (decision 27).
 
 ## API
-To be discussed.
+Protocol 1.2 (minor versions over host 0001's 1.0; nothing removed). Client → host: `batch.request`, `batch.answers` (answers: `answer` with option indexes and/or Other text, `skip` with a reason, `pass` with an optional reason; `next` for *Submit and get next batch*), `question.clarify`, `lead.message`, `collision.choice` (`mine` / `theirs` / `owner`); owner only: `collision.decide` (one of the answers or own text), `queue.list`, `question.handOn` (to someone, or back to routing), `activity.list`. Host → client: `batch`, `batch.none`, `batch.withdrawn`, `batch.updated` (rewritten question or a clarification reply), `waiting` (count and topics), `lead.reply`, `clarification.reply`, `collision` (role `side` or `owner`), `collision.settled`, `queue`, `activity`. Schemas: `host/protocol/src/index.ts`.
+
+**Lead API** (the `Desk` class, for host 0003's tools): `ask`, `release` (optionally rewritten), `drop`, `replyClarification` (optionally rewriting), `replyMessage`, `markCollision`, `answers`, `questionInfo`, and events `review`, `answered`, `skipped`, `passed`, `handedOn`, `clarification`, `message`, `collisionSettled`.
 
 ## Decisions
 | # | Decision | Why |
@@ -61,7 +63,18 @@ None.
 - Integration with a scripted client over the protocol (host 0001).
 
 ## Implementation notes
-Not built yet.
+Built 2026-12-29.
+- **Code:** `server/src/desk.ts` (the `Desk`: questions, links, routing, batches, hand-on sweep, clarifications, messages, collisions, owner view, activity); store migrations 2-3 in `store.ts`; `host.ts` forwards the new messages to the desk and, on sign-in, sends what's owed (open batch, collisions waiting on the person, the lead's replies, the waiting count); `leadconsole.ts` and `huddle-host start --lead-console`.
+- **Routing as built:** a batch is one lead-made group of up to 4 questions from one topic; a question without a group goes alone (grouping is the lead's job, decision 3). For a request the order is: questions kept for that person (follow-ups to their answers, decision 8), then topics they work on (decision 5), then the oldest; their own skipped questions last (decision 9). Asking again while a batch is open returns the same batch.
+- **Decided while building** (within the agreed decisions):
+  - **`general` gives no topic preference:** answering a general question doesn't make someone "work on" general. Otherwise one answer there put every general question ahead of feature questions (seen in the tests).
+  - **A question kept for someone who stays offline longer than the hand-on timer goes back to routing,** with a note; otherwise a follow-up for an absent person would stall.
+  - **The hand-on timer** comes from `handOnMinutes` in the codebase's `huddle.json` (the file host 0004 defines), default 60.
+  - **A collision's sides** answer "keep mine", "take theirs" or "leave it to the owner"; both picking the same answer settles it as agreed, anything else goes to the owner (one of the two answers or their own text). A collision between one person's own answers is refused (ask them instead).
+  - **A clarification reply after its batch is gone** (submitted, handed on) or while the person is offline is sent as a `clarification.reply` notice, now or on connect. Found in the live try: Adrian submitted before the lead replied and the reply was never shown. Migration 3 adds `reply_delivered`.
+- **Stand-in lead:** until host 0003, `--lead-console` lets the person at the host type the lead's actions (`ask`, `load <file>`, `release`, `drop`, `clar`, `reply`, `collide`, `answers`, `queue`) and see what the lead will be told.
+- **Tests:** `server/test/desk.test.ts` (21: checks on asking; batching; same batch again; topic preference and oldest; two requests at once; waiting counts; held → review → release to the answerer; links already answered; drop; submit rules; skip comes back; pass goes elsewhere with context; hand-on after the timer; paused timer during a clarification; kept question released when its person is away; clarification replies after the batch; messages and replies on connect; collisions agreed, owner decides, refused for one person); `server/test/host.test.ts` (5 more over the wire: batch with *next*, `batch.none`, a reconnect re-sending the open batch (moved here from host 0001), clarification and lead replies plus a collision to the owner, owner queue/hand-on/activity); protocol round-trips for every new message (protocol 53 tests). Host total 96.
+- **Live try 2026-12-29** (Puya at the keyboard, Claude as the lead): Adrian (through Tailscale) got the claimed feature's group first; multi-select; clarification and message to the lead; Puya passed the general question, which went to Adrian with the note; Q4 held until Q1 was answered, then released to Adrian; owner queue and activity; after a restart of host and clients, the open batch came back and the earlier lost clarification reply arrived. Puya confirmed it works.
 
 ## Commits
 | Commit | Date | Release | Change |

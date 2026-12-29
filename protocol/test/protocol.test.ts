@@ -14,7 +14,31 @@ const clientMessages = [
   { type: "developers.list", id: "6" },
   { type: "state.reply", id: "7", replyTo: "q", state: { commit: "abc" } },
   { type: "state.reply", id: "8", replyTo: "q", error: "no clone yet" },
+  { type: "batch.request", id: "9" },
+  {
+    type: "batch.answers", id: "10", batchId: 1, next: true,
+    answers: [
+      { kind: "answer", questionId: 1, choices: [0] },
+      { kind: "answer", questionId: 2, choices: [], other: "line one\nline two" },
+      { kind: "skip", questionId: 3, reason: "need to check" },
+      { kind: "pass", questionId: 4 },
+    ],
+  },
+  { type: "question.clarify", id: "11", batchId: 1, questionId: 2, text: "Which module?" },
+  { type: "lead.message", id: "12", text: "Something else" },
+  { type: "collision.choice", id: "13", collisionId: 1, choice: "theirs" },
+  { type: "collision.decide", id: "14", collisionId: 1, answerId: 3 },
+  { type: "collision.decide", id: "15", collisionId: 1, text: "Both" },
+  { type: "queue.list", id: "16" },
+  { type: "question.handOn", id: "17", questionId: 5, to: "Puya" },
+  { type: "activity.list", id: "18", limit: 20 },
 ];
+
+const answerView = { answerId: 1, questionId: 1, question: "Q?", answer: "Yes", by: "Adrian", at: now };
+const questionView = {
+  id: 1, topic: "general", text: "Q?", options: [{ label: "Yes", description: "recommended" }, { label: "No" }],
+  multiSelect: false, context: { note: "Handed on", related: [answerView] }, clarifications: [{ id: 1, text: "?", reply: null }],
+};
 
 const status = { state: "running", online: [{ name: "Puya", role: "owner" }] };
 const hostMessages = [
@@ -28,6 +52,17 @@ const hostMessages = [
   { type: "state.query", id: "8", what: "client" },
   { type: "ok", id: "9", replyTo: "a" },
   { type: "error", id: "10", code: "not_allowed", message: "no" },
+  { type: "batch", id: "11", replyTo: "a", batchId: 1, questions: [questionView], deliveredAt: now },
+  { type: "batch.none", id: "12", replyTo: "a" },
+  { type: "batch.withdrawn", id: "13", batchId: 1, questionIds: [1], reason: "handed on" },
+  { type: "batch.updated", id: "14", batchId: 1, question: questionView },
+  { type: "waiting", id: "15", count: 3, topics: 2 },
+  { type: "lead.reply", id: "16", messageId: 1, message: "m", reply: "r" },
+  { type: "collision", id: "17", collisionId: 1, note: "n", role: "side", a: answerView, b: { ...answerView, answerId: 2, by: "Puya" } },
+  { type: "collision.settled", id: "18", collisionId: 1, outcome: "Yes", how: "agreed" },
+  { type: "clarification.reply", id: "21", clarificationId: 1, questionId: 1, question: "Q?", text: "?", reply: "!" },
+  { type: "queue", id: "19", replyTo: "a", questions: [{ id: 1, topic: "general", text: "Q?", state: "held", assignedTo: null, target: null, waitingSince: now, heldOn: [2] }] },
+  { type: "activity", id: "20", replyTo: "a", entries: [{ at: now, kind: "answered", developer: "Adrian", questionId: 1, text: "Yes" }] },
 ];
 
 describe("protocol", () => {
@@ -49,6 +84,10 @@ describe("protocol", () => {
     ["bad role", JSON.stringify({ type: "invite.create", id: "1", name: "X", role: "admin" })],
     ["name and forDeveloper", JSON.stringify({ type: "invite.create", id: "1", name: "X", forDeveloper: "Y" })],
     ["neither name nor forDeveloper", JSON.stringify({ type: "invite.create", id: "1" })],
+    ["empty answers", JSON.stringify({ type: "batch.answers", id: "1", batchId: 1, answers: [], next: false })],
+    ["Other text too long", JSON.stringify({ type: "batch.answers", id: "1", batchId: 1, next: false, answers: [{ kind: "answer", questionId: 1, choices: [], other: "x".repeat(4001) }] })],
+    ["skip without a reason", JSON.stringify({ type: "batch.answers", id: "1", batchId: 1, next: false, answers: [{ kind: "skip", questionId: 1 }] })],
+    ["decide with both answer and text", JSON.stringify({ type: "collision.decide", id: "1", collisionId: 1, answerId: 1, text: "x" })],
   ])("refuses a bad client message: %s", (_, raw) => {
     expect(parseClientMessage(raw).ok).toBe(false);
   });

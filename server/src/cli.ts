@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // huddle-host: start the host for a codebase, or manage invites from the host machine.
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { DEFAULT_HAND_ON_MS, Desk } from "./desk.js";
 import { DEFAULT_PORT, Host } from "./host.js";
+import { startLeadConsole } from "./leadconsole.js";
 import { createLogger } from "./log.js";
 import { tailscaleIp } from "./net.js";
 import { dataDirFor } from "./paths.js";
 import { Store, StoreError } from "./store.js";
 
 const USAGE = `Usage:
-  huddle-host start [--codebase <dir>] [--port ${DEFAULT_PORT}] [--data <dir>] [--tailscale-ip <ip> | --local-only]
+  huddle-host start [--codebase <dir>] [--port ${DEFAULT_PORT}] [--data <dir>] [--tailscale-ip <ip> | --local-only] [--lead-console]
   huddle-host invite --name <name> [--role developer|owner]   invite a new developer (the first owner too)
   huddle-host invite --for <name>                             a new device for an existing developer
   huddle-host developers                                      list developers
@@ -24,6 +26,7 @@ const { values, positionals } = parseArgs({
     port: { type: "string" },
     "tailscale-ip": { type: "string" },
     "local-only": { type: "boolean" },
+    "lead-console": { type: "boolean" },
     name: { type: "string" },
     role: { type: "string" },
     for: { type: "string" },
@@ -58,14 +61,28 @@ switch (command) {
       if (ip) listen.push({ host: ip, port });
       else log("warn", "Tailscale isn't running (or `tailscale` isn't on the PATH): listening on localhost only");
     }
-    const host = new Host({ store, listen, log });
+    // Shared settings live in huddle.json in the codebase (host 0004 decision 8); only handOnMinutes so far.
+    let handOnMs = DEFAULT_HAND_ON_MS;
+    const configFile = join(codebase, "huddle.json");
+    if (existsSync(configFile)) {
+      try {
+        const minutes = (JSON.parse(readFileSync(configFile, "utf8")) as { handOnMinutes?: unknown }).handOnMinutes;
+        if (typeof minutes === "number" && minutes > 0) handOnMs = minutes * 60_000;
+      } catch (e) {
+        fail(`huddle.json isn't valid JSON: ${(e as Error).message}`);
+      }
+    }
+    const desk = new Desk({ store, codebase, handOnMs });
+    const host = new Host({ store, listen, log, desk });
     try {
       await host.start();
     } catch (e) {
       fail(`couldn't start: ${(e as Error).message}`);
     }
     log("info", `codebase ${codebase}; data in ${dataDir}`);
+    log("info", `hand-on timer: ${Math.round(handOnMs / 60_000)} min`);
     if (!store.owner()) log("info", "no owner yet: run `huddle-host invite --name <you> --role owner` and join with the code");
+    if (values["lead-console"]) startLeadConsole(desk);
     const shutdown = async () => {
       await host.stop();
       store.close();
