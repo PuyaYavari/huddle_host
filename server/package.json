@@ -1,0 +1,9 @@
+{
+  "name": "@huddle/host",
+  "version": "0.1.0",
+  "description": "The Huddle host: the central agent service clients connect to",
+  "type": "module",
+  "bin": { "huddle-host": "dist/cli.js" },
+  "scripts": { "build": "tsc -b" },
+  "dependencies": { "@huddle/protocol": "0.1.0", "ws": "^8.18.0" }
+}

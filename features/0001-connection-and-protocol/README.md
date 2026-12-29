@@ -1,6 +1,6 @@
 # Connection and protocol (host)
 
-**Status:** Agreed (2026-12-29; started 2026-12-29) · decided together with client 0001 Connection and identity; decisions are kept here · **Project:** host (`host/`)
+**Status:** In progress (building since 2026-12-29; agreed 2026-12-29) · decided together with client 0001 Connection and identity; decisions are kept here · **Project:** host (`host/`)
 **Related:** client 0001 Connection and identity
 **Product feature:** [0001 Core design](../../../features/0001-core-design/README.md)
 
@@ -86,7 +86,17 @@ None.
 See decision 14.
 
 ## Implementation notes
-Not built yet.
+Built 2026-12-29 (TypeScript on Node 24+, `ws`, `zod` 4, `node:sqlite`, Vitest).
+- **Code:** `protocol/src/index.ts` (schemas, `PROTOCOL_VERSION` 1.0, `checkVersion`, parsers); `server/src/host.ts` (the `Host` class: listeners, upgrade check, hello/join, one device per developer, heartbeat, owner actions, status, state queries); `store.ts` (SQLite, numbered migrations, developers and invites); `net.ts` (Tailscale/localhost check, `tailscale ip -4`); `paths.ts` (data folder); `log.ts`; `cli.ts` (`huddle-host start | invite | developers`).
+- **Address:** `ws://<Tailscale IP>:7420/ws` and `ws://127.0.0.1:7420/ws` (default port 7420, `--port`). Plain HTTP answers 404 for now; git serving comes with host 0004 on the same port. Upgrades from anything other than loopback or Tailscale addresses (100.64.0.0/10, fd7a:115c:a1e0::/48) get 403. Without Tailscale the host listens on localhost only and says so.
+- **Data folder:** `%LOCALAPPDATA%\Huddle\host\<codebase folder>-<hash of its path>` (macOS `~/Library/Application Support/Huddle/host/…`, Linux `$XDG_DATA_HOME/huddle/host/…`), with `huddle.db` and `huddle.log`; `--data` or `HUDDLE_HOME` override.
+- **The first owner** is invited from the host machine: `huddle-host invite --name <you> --role owner`; later invites come from the owner's client.
+- **Codes and tokens:** invite codes `XXXX-XXXX` from 31 unambiguous characters (case, spaces and dashes ignored), 24 h, single use; tokens 32 random bytes; both stored as SHA-256 hashes. Wrong codes are limited to 10 per address in 10 minutes.
+- **Messages built now:** `hello`, `join`, `welcome`, `refused`, `status`, `invite.create`/`invite.code`, `developer.revoke`, `state.query`/`state.reply`. **Added while building** (decision 12 lets names and fields change): `developers.list`/`developers` (the owner's list), `ok` and `error` (replies), `online` in `status` (client 0002's idle screen shows who's online), and the refusal reason **`duplicate`**: the end-to-end try showed a second connection with the same token must not be called `replaced`, since the client then threw away a token that still works. `replaced` now means only "joined from a new device".
+- **Left to their features:** the batch, command, collision, hand-on and activity messages are added by host 0002-0004 when they're built; `welcome.restore` is the hook they fill (decision 8), so the reconnect-restores-a-batch test moves to host 0002.
+- **Tests:** `protocol/test/protocol.test.ts` (28: every message type round-trips, bad ones refused, versions) and `server/test/host.test.ts` (17, real sockets on localhost: join, used/unknown/expired codes, code rate limit, bad token, version mismatch both ways, newer minor accepted, hello timeout, duplicate connection, new device, owner invite/list/revoke and re-admit, owner-only checks, errors keep the connection, status and pause, restore hook, state queries, heartbeat timeout, address filter). Plus an end-to-end try of the real CLIs on 2026-12-29 (owner, developer, duplicate window, host restart, revoke) and the host listening on this machine's Tailscale address.
+- **Fixed while building:** `stop()` returned before sockets finished closing, so close handlers wrote to an already closed store; it now waits for every connection.
+- **Still to do before Done:** the manual try over Tailscale with a second person joining from their own machine (decision 14).
 
 ## Commits
 | Commit | Date | Release | Change |

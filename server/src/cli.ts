@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+// huddle-host: start the host for a codebase, or manage invites from the host machine.
+import { existsSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { DEFAULT_PORT, Host } from "./host.js";
+import { createLogger } from "./log.js";
+import { tailscaleIp } from "./net.js";
+import { dataDirFor } from "./paths.js";
+import { Store, StoreError } from "./store.js";
+
+const USAGE = `Usage:
+  huddle-host start [--codebase <dir>] [--port ${DEFAULT_PORT}] [--data <dir>] [--tailscale-ip <ip> | --local-only]
+  huddle-host invite --name <name> [--role developer|owner]   invite a new developer (the first owner too)
+  huddle-host invite --for <name>                             a new device for an existing developer
+  huddle-host developers                                      list developers
+Common: --codebase <dir> (default: the current folder), --data <dir> (default: a Huddle folder per codebase)`;
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    codebase: { type: "string" },
+    data: { type: "string" },
+    port: { type: "string" },
+    "tailscale-ip": { type: "string" },
+    "local-only": { type: "boolean" },
+    name: { type: "string" },
+    role: { type: "string" },
+    for: { type: "string" },
+    help: { type: "boolean", short: "h" },
+  },
+});
+
+function fail(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+
+const command = positionals[0];
+if (values.help || !command) {
+  console.log(USAGE);
+  process.exit(values.help ? 0 : 1);
+}
+
+const codebase = resolve(values.codebase ?? ".");
+if (!existsSync(codebase) || !statSync(codebase).isDirectory()) fail(`not a folder: ${codebase}`);
+const dataDir = resolve(values.data ?? dataDirFor(codebase));
+const store = new Store(join(dataDir, "huddle.db"));
+
+switch (command) {
+  case "start": {
+    const port = values.port ? Number(values.port) : DEFAULT_PORT;
+    if (!Number.isInteger(port) || port < 0 || port > 65535) fail(`bad port: ${values.port}`);
+    const log = createLogger(join(dataDir, "huddle.log"));
+    const listen = [{ host: "127.0.0.1", port }];
+    if (!values["local-only"]) {
+      const ip = values["tailscale-ip"] ?? (await tailscaleIp());
+      if (ip) listen.push({ host: ip, port });
+      else log("warn", "Tailscale isn't running (or `tailscale` isn't on the PATH): listening on localhost only");
+    }
+    const host = new Host({ store, listen, log });
+    try {
+      await host.start();
+    } catch (e) {
+      fail(`couldn't start: ${(e as Error).message}`);
+    }
+    log("info", `codebase ${codebase}; data in ${dataDir}`);
+    if (!store.owner()) log("info", "no owner yet: run `huddle-host invite --name <you> --role owner` and join with the code");
+    const shutdown = async () => {
+      await host.stop();
+      store.close();
+      process.exit(0);
+    };
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
+    break;
+  }
+  case "invite": {
+    try {
+      const spec = values.for
+        ? { forDeveloper: values.for }
+        : values.name
+          ? { name: values.name, role: (values.role ?? "developer") as "owner" | "developer" }
+          : fail("give --name <name> or --for <name>");
+      if ("role" in spec && spec.role !== "owner" && spec.role !== "developer") fail(`bad role: ${spec.role}`);
+      const { code, invite } = store.createInvite(spec, new Date());
+      console.log(`Invite code for ${invite.name} (${invite.developerId !== null ? "new device" : invite.role}): ${code}`);
+      console.log(`Single use; expires ${new Date(invite.expiresAt).toLocaleString()}.`);
+      console.log(`They run: huddle join <this machine's Tailscale address> ${code}`);
+    } catch (e) {
+      fail(e instanceof StoreError ? e.message : String(e));
+    }
+    store.close();
+    break;
+  }
+  case "developers": {
+    for (const d of store.developers()) {
+      console.log(`${d.name}  ${d.role}${d.revoked ? "  (revoked)" : ""}  last seen ${d.lastSeenAt ?? "never"}`);
+    }
+    store.close();
+    break;
+  }
+  default:
+    fail(USAGE);
+}
