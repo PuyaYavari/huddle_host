@@ -1,6 +1,6 @@
 # Store and routing (host)
 
-**Status:** Discussing (started 2026-12-29) · **Project:** host (`host/`)
+**Status:** Discussing (started 2026-12-29) · discussed together with client 0002 Question UI; the shared decisions are kept here · **Project:** host (`host/`)
 **Related:** host 0003 Lead and workers
 **Product feature:** [0001 Core design](../../../features/0001-core-design/README.md)
 
@@ -22,15 +22,43 @@ To be discussed.
 ## Decisions
 | # | Decision | Why |
 |---|---|---|
+| 1 | **SQLite file on the host** for the store; transactions keep assignments safe when two clients ask at once; schema changes through numbered migrations. Dropped: JSON files (no transactions); PostgreSQL (more than needed) | Recommended and chosen by the user (2026-12-30) |
+| 2 | **The store lives outside the codebase,** in a Huddle data folder (a folder per codebase under the user's app data, configurable); never committed. Dropped: a git-ignored folder in the codebase (tied to one clone) | Recommended and chosen by the user (2026-12-30) |
+| 3 | **The lead adds questions through an `ask` tool:** topic, text, options with the recommended one first, multi-select, and links to the earlier questions or answers it depends on; the lead groups related questions so routing can batch them; the host checks the links exist. Dropped: host code guessing links from the topic | Recommended and chosen by the user (2026-12-30) |
+| 4 | **A topic is a feature document in the codebase** (its path); routing reads its claimer from the doc's status. A `general` topic covers questions outside any feature. Dropped: free-form topic names (no link to claims) | Recommended and chosen by the user (2026-12-30) |
+| 5 | **Working on a topic = the claimer (from the feature doc's status) plus anyone who has answered in it** (kept in the store); no change to the codebase's claim format. Dropped: everyone listed in the doc's status; joining a topic by hand | Recommended and chosen by the user (2026-12-30) |
+| 6 | **Unrelated questions go to whoever asks for a batch first;** for that person, questions from topics they work on come first, then the oldest waiting question. Dropped: spreading them evenly by count | Recommended and chosen by the user (2026-12-30) |
+| 7 | **The lead spots collisions:** when answers arrive, it compares them with the answers they're linked to and with decisions in the docs; on a contradiction it marks a collision through a tool, naming both answers; the host then runs the agree-or-owner flow (product decision 9). Dropped: host rules only (miss meaning-level conflicts) | Recommended and chosen by the user (2026-12-30) |
+| 8 | **A question waiting on a linked answer is held:** not delivered to anyone; once the answer arrives, the lead may rewrite or drop it, then it's routed to whoever gave that answer. Dropped: delivering it anyway with a note | Recommended and chosen by the user (2026-12-30) |
+| 9 | **Partial batches:** each question is answered, **skipped** with a short reason (comes back to the same person later) or **passed** ("ask someone else": back to routing with context). Submit needs every question handled one of these ways. Dropped: all must be answered | Recommended and chosen by the user (2026-12-30) |
+| 10 | **A "question about this" field:** a clarifying question goes to the lead, which replies in the batch or rewrites the question; the batch stays with that developer and the hand-on timer pauses while waiting for the lead. Dropped: using Other for doubts | Recommended and chosen by the user (2026-12-30) |
+| 11 | **Answers are final once submitted;** changing one goes through a new discussion with the lead. Dropped: re-opening a past answer from a history list | The user's choice (2026-12-30) |
+| 12 | **The owner sees** open questions (topic, assigned to, waiting since, held on what), can hand on or reassign any of them by hand, and sees the activity log (product decision 27). Dropped: the owner answering questions assigned to others | The user's choice (2026-12-30) |
+| 13 | **"Other" answers are multi-line text** with a generous limit (e.g. 4000 characters), no attachments; files and screenshots go through commands (client 0003). Dropped: attachments on answers | Recommended and chosen by the user (2026-12-30) |
+| 14 | **A free-text message to the lead,** any time (on the idle screen and in a batch), for a separate question or something else worth mentioning. The lead replies in the client, and may turn it into questions, a new topic or a doc change. Stored with who sent it and when, and shown in the activity log | The user's request (2026-12-30) |
 
 ## Database
-To be discussed.
+New SQLite store (decision 1), in the Huddle data folder (decision 2); first migration creates:
+- **developers, invites** (from host 0001).
+- **topics:** path of the feature doc (or `general`), last known claimer.
+- **topic_members:** developer, topic, first answered (decision 5).
+- **questions:** topic, text, options (JSON, recommended first), multi-select, group (for batching), state (held / open / assigned / answered / skipped / passed / dropped), created by (lead or worker session), created at.
+- **question_links:** question → the questions or answers it depends on (decision 3).
+- **batches:** developer, delivered at, submitted at, timer paused (decision 10), withdrawn.
+- **answers:** question, developer, option(s) or Other text, skip/pass reason, at; final (decision 11).
+- **clarifications:** question, developer, text, the lead's reply, times.
+- **messages_to_lead:** developer, text, the lead's reply, at (decision 14).
+- **collisions:** the two answers, state (asking / agreed / owner decided), outcome, at.
+- **activity:** the log entries (product decision 27).
+No existing data; nothing to migrate.
 
 ## Open questions
-1. To be raised in this feature's discussion.
+None.
 
 ## Testing
-To be discussed.
+- Store tests: migrations from empty; held → open when the linked answer arrives; batching groups related questions; topic preference then oldest; skip comes back to the same person, pass goes back to routing; hand-on after the timer with context; the timer pauses during a clarification; two clients asking at the same moment never get the same question (transactions).
+- Collision flow: agree, and owner decides.
+- Integration with a scripted client over the protocol (host 0001).
 
 ## Implementation notes
 Not built yet.
