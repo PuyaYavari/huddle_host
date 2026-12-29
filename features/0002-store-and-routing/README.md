@@ -85,3 +85,4 @@ Built 2026-12-29. Decision 15 (age limit) added the same day with host 0003: `De
 | Commit | Date | Release | Change |
 |---|---|---|---|
 | [050c247](https://github.com/PuyaYavari/huddle_host/commit/050c247df34efe5651d59e173b65aa312a38d4dc) | 2026-12-29 | – | Built: desk, routing, hand-on, collisions, owner view, protocol 1.2, lead console, tests |
+| [a90442f](https://github.com/PuyaYavari/huddle_host/commit/a90442f21e968b39d33984307a01b29233da248a) | 2026-12-30 | – | Decisions 16-17: questions for one developer (`for`), Stop here (protocol 1.6) |
