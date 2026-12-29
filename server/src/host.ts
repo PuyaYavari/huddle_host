@@ -410,9 +410,9 @@ export class Host extends EventEmitter<HostEvents> {
           return this.send(conn, batch ? { ...batch, replyTo: m.id } : { type: "batch.none", replyTo: m.id });
         }
         case "batch.answers": {
-          desk.submit(me.id, m.batchId, m.answers);
+          desk.submit(me.id, m.batchId, m.answers, m.stop ?? false);
           this.send(conn, { type: "ok", replyTo: m.id });
-          if (m.next) {
+          if (m.next && !m.stop) {
             // "Submit and get next batch" (product decision 21).
             const batch = desk.requestBatch(me.id);
             this.send(conn, batch ?? { type: "batch.none" });

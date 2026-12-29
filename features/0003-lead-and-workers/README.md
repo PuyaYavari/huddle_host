@@ -21,7 +21,7 @@ Carried over from product feature 0001 (decision numbers refer to it):
 **Lead tools**
 | Tool | What it does |
 |---|---|
-| `ask` | add questions to the store: topic, text, options (recommended first), multi-select, group, links (host 0002 decision 3) |
+| `ask` | add questions to the store: topic, text, options (recommended first), multi-select, group, links (host 0002 decision 3), and `for` a developer's name when only they can answer (host 0002 decision 16, added 2026-12-30) |
 | `rewrite_question` / `release_question` / `drop_question` | change, release (a held one whose links are answered) or drop a question (host 0002 decision 8) |
 | `reply_clarification` / `reply_message` | answer a "question about this" or a message to the lead (host 0002 decisions 10, 14) |
 | `mark_collision` | name two contradicting answers (host 0002 decision 7) |

@@ -387,3 +387,61 @@ describe("age limit (decision 15)", () => {
     expect(batchOf("Adrian")!.q).toEqual([mine]);
   });
 });
+
+describe("questions for one developer (host 0002 decision 16)", () => {
+  it("goes only to them, waits while they're away, and only the owner hands it on", () => {
+    expect(() => ask("For nobody", { for: "Zed" })).toThrow("no developer named Zed");
+    const q = ask("Did the siege test pass?", { for: "Adrian" });
+    expect(batchOf("Puya")).toBeNull();
+    online.delete(dev.Adrian!.id);
+    advance(5 * 60 * MIN);
+    desk.sweep();
+    expect(batchOf("Puya")).toBeNull();
+    online.add(dev.Adrian!.id);
+    const b = batchOf("Adrian")!;
+    expect(b.q).toEqual([q]);
+    // Not answered within the timer: it stays theirs instead of being handed on.
+    advance(61 * MIN);
+    desk.sweep();
+    expect(batchOf("Puya")).toBeNull();
+    expect(batchOf("Adrian")!.q).toEqual([q]);
+    desk.handOn(q, "Puya");
+    expect(batchOf("Puya")!.q).toEqual([q]);
+  });
+
+  it("a held question for someone is released to them, not to whoever answered its link", () => {
+    const first = ask("First");
+    const second = ask("Second", { dependsOn: [first], for: "Adrian" });
+    answerAll("Puya", batchOf("Puya")!);
+    desk.release(second);
+    expect(batchOf("Puya")).toBeNull();
+    expect(batchOf("Adrian")!.q).toEqual([second]);
+  });
+
+  it("passing it on makes it an ordinary question", () => {
+    const q = ask("Yours?", { for: "Adrian" });
+    const b = batchOf("Adrian")!;
+    desk.submit(dev.Adrian!.id, b.id, [{ kind: "pass", questionId: q, reason: "Puya knows" }]);
+    expect(batchOf("Puya")!.q).toEqual([q]);
+  });
+});
+
+describe("stop here (host 0002 decision 17)", () => {
+  it("submits what's answered; the rest goes back for later or for someone else", () => {
+    const ids = [ask("A", { group: "g" }), ask("B", { group: "g" }), ask("C", { group: "g" })];
+    const b = batchOf("Adrian")!;
+    expect(b.q).toEqual(ids);
+    expect(() => desk.submit(dev.Adrian!.id, b.id, [{ kind: "answer", questionId: ids[0]!, choices: [0] }])).toThrow("need an answer");
+    desk.submit(dev.Adrian!.id, b.id, [{ kind: "answer", questionId: ids[0]!, choices: [0] }], true);
+    expect(desk.questionInfo(ids[0]!).state).toBe("answered");
+    expect(batchOf("Puya")!.q).toEqual([ids[1], ids[2]]);
+    expect(desk.activity().some((e) => e.text === "Adrian stopped before answering it")).toBe(true);
+  });
+
+  it("with nothing answered, the whole batch goes back", () => {
+    const q = ask("Alone");
+    const b = batchOf("Adrian")!;
+    desk.submit(dev.Adrian!.id, b.id, [], true);
+    expect(batchOf("Adrian")!.q).toEqual([q]);
+  });
+});

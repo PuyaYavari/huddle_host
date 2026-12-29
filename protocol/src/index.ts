@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 /** "major.minor". A different major refuses the connection; a newer minor only adds. */
-export const PROTOCOL_VERSION = "1.5";
+export const PROTOCOL_VERSION = "1.6";
 
 /** The host checks a client's version when it says hello or joins (decision 7). */
 export function checkVersion(
@@ -170,10 +170,12 @@ export const BatchAnswers = z.object({
   type: z.literal("batch.answers"),
   id,
   batchId: z.number().int().positive(),
-  answers: z.array(AnswerInput).min(1),
+  answers: z.array(AnswerInput),
   /** "Submit and get next batch". */
   next: z.boolean(),
-});
+  /** "Stop here": the questions not in `answers` go back to the available questions (1.6). */
+  stop: z.boolean().optional(),
+}).refine((m) => m.answers.length > 0 || m.stop === true, { message: "answers can be empty only when stopping" });
 
 /** "Question about this" (host 0002 decision 10). */
 export const QuestionClarify = z.object({

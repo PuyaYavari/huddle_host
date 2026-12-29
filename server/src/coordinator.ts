@@ -427,7 +427,7 @@ export class Coordinator {
       {
         name: "ask",
         description:
-          "Add a question for the developers (host 0002). The FIRST option is the recommended one. Use the same `group` for related questions of one topic so they're delivered together (up to 4). Put question ids it depends on in `dependsOn`: it's held until they're answered, then you review it. topic: the feature document's path in the codebase, or \"general\".",
+          "Add a question for the developers (host 0002). The FIRST option is the recommended one. Use the same `group` for related questions of one topic so they're delivered together (up to 4). Put question ids it depends on in `dependsOn`: it's held until they're answered, then you review it. topic: the feature document's path in the codebase, or \"general\". For a question only one developer can answer (e.g. about something they did), set `for` to their name: it waits for them and nobody else gets it (don't write \"for X\" in the text instead).",
         schema: {
           topic: z.string(),
           text: z.string(),
@@ -435,9 +435,10 @@ export class Coordinator {
           multiSelect: z.boolean().optional(),
           group: z.string().optional(),
           dependsOn: z.array(z.number().int()).optional(),
+          for: z.string().optional(),
         },
         handler: async (a) => {
-          const id = d.ask({ topic: String(a.topic), text: String(a.text), options: opts(a.options), multiSelect: Boolean(a.multiSelect), ...(a.group ? { group: String(a.group) } : {}), ...(a.dependsOn ? { dependsOn: a.dependsOn as number[] } : {}), createdBy: "lead" });
+          const id = d.ask({ topic: String(a.topic), text: String(a.text), options: opts(a.options), multiSelect: Boolean(a.multiSelect), ...(a.group ? { group: String(a.group) } : {}), ...(a.dependsOn ? { dependsOn: a.dependsOn as number[] } : {}), ...(a.for ? { for: String(a.for) } : {}), createdBy: "lead" });
           return `Q${id} added (${d.questionInfo(id).state})`;
         },
       },

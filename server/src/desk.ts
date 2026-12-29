@@ -36,6 +36,8 @@ export interface AskSpec {
   group?: string;
   /** Questions this one depends on; it's held until they're answered (decision 8). */
   dependsOn?: number[];
+  /** A developer's name: the question is for them only and waits for them (host 0002 decision 16). */
+  for?: string;
   createdBy?: string;
 }
 
@@ -70,6 +72,8 @@ interface QuestionRow {
   state: string;
   target_id: number | null;
   target_since: string | null;
+  /** Addressed by the lead to this developer: kept for them, never handed on by the timer. */
+  for_id: number | null;
   skipped_by: number | null;
   context_note: string | null;
   batch_id: number | null;
@@ -133,6 +137,8 @@ export class Desk extends EventEmitter<DeskEvents> {
     const options = toOptions(spec.options ?? []);
     if (options.length < 2 || options.length > 6) throw new DeskError("bad_message", "a question needs 2 to 6 options, the recommended one first");
     const deps = [...new Set(spec.dependsOn ?? [])];
+    const forDev = spec.for?.trim() ? this.store.developerByName(spec.for.trim()) : null;
+    if (spec.for?.trim() && (!forDev || forDev.revoked)) throw new DeskError("not_found", `no developer named ${spec.for}`);
     const id = this.store.transaction(() => {
       for (const d of deps) {
         if (!this.db.prepare("SELECT 1 FROM questions WHERE id = ?").get(d)) throw new DeskError("not_found", `no question ${d} to depend on`);
@@ -141,15 +147,15 @@ export class Desk extends EventEmitter<DeskEvents> {
       const now = this.iso();
       const res = this.db
         .prepare(
-          `INSERT INTO questions (topic_id, text, options, multi_select, group_key, state, created_by, created_at)
-           VALUES (?, ?, ?, ?, ?, 'held', ?, ?)`,
+          `INSERT INTO questions (topic_id, text, options, multi_select, group_key, state, for_id, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, 'held', ?, ?, ?)`,
         )
-        .run(topicId, text, JSON.stringify(options), spec.multiSelect ? 1 : 0, spec.group ?? null, spec.createdBy ?? "lead", now);
+        .run(topicId, text, JSON.stringify(options), spec.multiSelect ? 1 : 0, spec.group ?? null, forDev?.id ?? null, spec.createdBy ?? "lead", now);
       const qid = Number(res.lastInsertRowid);
       for (const d of deps) this.db.prepare("INSERT INTO question_links (question_id, depends_on) VALUES (?, ?)").run(qid, d);
       this.log("asked", null, qid, text);
       // Links already answered when asked: the lead wrote it knowing them; route it to who answered.
-      if (this.unansweredLinks(qid).length === 0) this.open(qid, deps.length ? this.linkAnswerer(qid) : null, null);
+      if (this.unansweredLinks(qid).length === 0) this.open(qid, forDev?.id ?? (deps.length ? this.linkAnswerer(qid) : null), null);
       return qid;
     });
     this.changed();
@@ -163,7 +169,7 @@ export class Desk extends EventEmitter<DeskEvents> {
       if (q.state !== "review" && q.state !== "held") throw new DeskError("conflict", `question ${questionId} is ${q.state}, not waiting for review`);
       if (this.unansweredLinks(questionId).length) throw new DeskError("conflict", `question ${questionId} still waits on ${this.unansweredLinks(questionId).join(", ")}`);
       if (rewrite) this.applyRewrite(questionId, rewrite);
-      this.open(questionId, this.linkAnswerer(questionId), null);
+      this.open(questionId, q.for_id ?? this.linkAnswerer(questionId), null);
       this.log("released", null, questionId, rewrite ? "released, rewritten" : "released");
     });
     this.changed();
@@ -342,7 +348,7 @@ export class Desk extends EventEmitter<DeskEvents> {
   }
 
   /** Submit: every question answered, skipped or passed (decision 9). Answers are final (decision 11). */
-  submit(developerId: number, batchId: number, inputs: AnswerInput[]): void {
+  submit(developerId: number, batchId: number, inputs: AnswerInput[], stop = false): void {
     const answered: AnswerView[] = [];
     const later: (() => void)[] = [];
     this.store.transaction(() => {
@@ -353,7 +359,7 @@ export class Desk extends EventEmitter<DeskEvents> {
       if (new Set(given).size !== given.length) throw new DeskError("bad_message", "a question is answered twice");
       const missing = qids.filter((q) => !given.includes(q));
       const extra = given.filter((q) => !qids.includes(q));
-      if (missing.length) throw new DeskError("bad_message", `questions ${missing.join(", ")} need an answer, a skip or a pass`);
+      if (missing.length && !stop) throw new DeskError("bad_message", `questions ${missing.join(", ")} need an answer, a skip or a pass`);
       if (extra.length) throw new DeskError("bad_message", `questions ${extra.join(", ")} aren't in this batch`);
       const dev = this.store.developerById(developerId)!;
       const now = this.iso();
@@ -399,11 +405,17 @@ export class Desk extends EventEmitter<DeskEvents> {
           this.db
             .prepare("INSERT INTO answers (question_id, batch_id, developer_id, kind, reason, summary, at) VALUES (?, ?, ?, 'pass', ?, ?, ?)")
             .run(q.id, batchId, developerId, input.reason ?? null, summary, now);
-          // "Ask someone else": back to routing, never to them again, with context.
+          // "Ask someone else": back to routing, never to them again, with context; no longer addressed to anyone.
+          this.db.prepare("UPDATE questions SET for_id = NULL WHERE id = ?").run(q.id);
           this.reroute(q.id, developerId, `${dev.name} passed this on${input.reason ? `: ${input.reason}` : ""}`);
           this.log("passed", developerId, q.id, input.reason ?? "");
           later.push(() => this.emit("passed", { questionId: q.id, developer: dev.name, reason: input.reason }));
         }
+      }
+      // "Stop here": the rest goes back to the available questions, kept for whoever it was kept for (host 0002 decision 17).
+      for (const qid of missing) {
+        this.db.prepare("UPDATE questions SET state = 'open', batch_id = NULL WHERE id = ?").run(qid);
+        this.log("returned", developerId, qid, `${dev.name} stopped before answering it`);
       }
       this.db.prepare("UPDATE batches SET submitted_at = ? WHERE id = ?").run(now, batchId);
     });
@@ -584,6 +596,12 @@ export class Desk extends EventEmitter<DeskEvents> {
         this.db.prepare("UPDATE batches SET withdrawn_at = ? WHERE id = ?").run(new Date(now).toISOString(), Number(b.id));
         const minutes = Math.round(this.handOnMs / 60_000);
         for (const qid of qids) {
+          if (this.question(qid).for_id === developerId) {
+            // Addressed to them: it waits for them instead (host 0002 decision 16).
+            this.reroute(qid, null, `Still waiting for you: no answer within ${minutes} min`, developerId);
+            this.log("returned", developerId, qid, `no answer within ${minutes} min; kept for ${name}`);
+            continue;
+          }
           this.reroute(qid, developerId, `Handed on from ${name}: no answer within ${minutes} min`);
           this.log("handed on", developerId, qid, `no answer within ${minutes} min`);
         }
@@ -593,6 +611,7 @@ export class Desk extends EventEmitter<DeskEvents> {
       const kept = this.db.prepare("SELECT * FROM questions WHERE state = 'open' AND target_id IS NOT NULL").all() as unknown as QuestionRow[];
       for (const q of kept) {
         if (this.isOnline(q.target_id!)) continue;
+        if (q.for_id === q.target_id) continue; // addressed to them: only the owner hands it on (host 0002 decision 16)
         if (now - Date.parse(q.target_since ?? q.opened_at ?? q.created_at) < this.handOnMs) continue;
         const name = this.store.developerById(q.target_id!)!.name;
         this.db.prepare("UPDATE questions SET target_id = NULL, target_since = NULL, skipped_by = NULL, context_note = ? WHERE id = ?").run(`Was kept for ${name}, who has been away`, q.id);

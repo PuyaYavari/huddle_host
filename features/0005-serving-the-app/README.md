@@ -48,7 +48,7 @@ No new tables: the messages history reads the existing message, reply and clarif
 - `server/src/cli.ts`: `huddle-host publish-app [--from <folder>]`, default the client's `release/` folder next to the host (`<Huddle>/client/release`); `start` serves `<data>/app`.
 - The welcome also carries the codebase's `requires` (from `huddle.json`), so the app's setup can check the machine before the first command (client 0004 decision 12).
 - `huddle-host invite` now tells the developer to install the app from `http://<address>:7420/download` instead of `huddle join`.
-- Protocol 1.5.
+- Protocol 1.5 (later 1.6 for host 0002 decision 17).
 
 ## Commits
 | Commit | Date | Release | What |

@@ -242,6 +242,8 @@ const MIGRATIONS: string[] = [
      cancelled_by TEXT
    );
    ALTER TABLE recommendations ADD COLUMN outcome_delivered INTEGER NOT NULL DEFAULT 0;`,
+  // A question the lead addressed to one developer: it waits for them (host 0002 decision 16).
+  `ALTER TABLE questions ADD COLUMN for_id INTEGER REFERENCES developers(id);`,
 ];
 
 export const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;
