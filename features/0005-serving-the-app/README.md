@@ -15,16 +15,26 @@ The host serves the desktop app: its installer for first installs and its update
 - **`requires` in `huddle.json`** (e.g. `"java": ">=17"`), read with the shared settings (decision 14).
 
 ## Decisions
-| # | Decision | Why |
-|---|---|---|
+The shared decisions are kept in [client 0004](../../../client/features/0004-desktop-app/README.md#decisions): the version offer in the welcome (9), the Messages history from the host (10), `huddle-host publish-app` (11), `requires` with known tools (12).
+
+## API
+| Where | What |
+|---|---|
+| `GET /download` | A plain page: what Huddle is, the download button for the newest installer, the SmartScreen note (More info → Run anyway). No login (product 0002 decision 19). 404 until a build is published |
+| `GET /app/latest.yml`, `GET /app/<installer>` | electron-builder's update files; need the token (Bearer), except the installer linked from `/download` |
+| `welcome` | gains `codebase` (its name, for the default folder) and `app` (`version`, the newest published, absent if none) |
+| `app.available` (host → clients) | after `publish-app`: the new version |
+| `messages.history` / `messages` | the developer asks for their own conversation (messages to the lead, replies, clarifications with answers); the host answers from its store |
+| `huddle-host publish-app [--from <client release folder>]` | copies the newest installer and `latest.yml` into `<data>/app`, keeps the last 3, notifies connected apps |
+| `huddle.json` `requires` | read with the shared settings; passed on to clients with each command (the client also reads its copy) |
+
+Protocol 1.5 (minor: added fields and messages, old clients keep working).
 
 ## Open questions
-1. Endpoints and the folder layout; how a new build gets there.
-2. The version offer in the protocol.
-3. The `requires` format.
+None.
 
 ## Database
-None (files in the data directory).
+No new tables: the messages history reads the existing message, reply and clarification tables. Files: `<data>/app/` (the last 3 builds and `latest.yml`).
 
 ## Commits
 | Commit | Date | Release | What |
