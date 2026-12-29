@@ -102,3 +102,4 @@ Puya confirmed it and marked the feature Done (2026-12-29).
 |---|---|---|---|
 | [aafe981](https://github.com/PuyaYavari/huddle_host/commit/aafe9819b4e4b6554fada2fe72ec74dfd1d4f9ed) | 2026-12-29 | – | Built: git over HTTP, commands, build queue, recommended changes, protocol 1.4, tools from host 0003, tests |
 | client [7739e91](https://github.com/PuyaYavari/huddle_client/commit/7739e91fb813921aec5aba055c66849e004b4ff2) | 2026-12-29 | – | Client side (client 0003) |
+| [5cbfc16](https://github.com/PuyaYavari/huddle_host/commit/5cbfc16b56c22af5b2547f2d40ce070270f547d3) | 2026-12-29 | – | Done: Adrian's live try from his own PC |
