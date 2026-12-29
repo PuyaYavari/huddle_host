@@ -101,3 +101,4 @@ Built 2026-12-29 (TypeScript on Node 24+, `ws`, `zod` 4, `node:sqlite`, Vitest).
 ## Commits
 | Commit | Date | Release | Change |
 |---|---|---|---|
+| [c30d21e](https://github.com/PuyaYavari/huddle_host/commit/c30d21e6bc3b44f6fe26980678b266bf3f2eb323) | 2026-12-29 | – | Built: protocol package, host server, store, CLI, tests |
