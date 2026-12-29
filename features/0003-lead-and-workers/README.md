@@ -98,3 +98,7 @@ Built 2026-12-29 (TypeScript, `@anthropic-ai/claude-agent-sdk`):
 ## Commits
 | Commit | Date | Release | Change |
 |---|---|---|---|
+| [8573b49](https://github.com/PuyaYavari/huddle_host/commit/8573b4999f24dc09d8625d65c0a45e5e46b7f408) | 2026-12-29 | – | Built: coordinator, Agent SDK runner, ownership guard, commit tools, approvals, protocol 1.3, `--lead`, tests |
+| [a282f60](https://github.com/PuyaYavari/huddle_host/commit/a282f609f59e91f9282410d7243605732525ece1) | 2026-12-29 | – | Host-start event, usage log wording, dry run recorded |
+| client [3f19623](https://github.com/PuyaYavari/huddle_client/commit/3f196236a1af52e1872b5813d7005074b84eac27) | 2026-12-29 | – | Approval screen for the owner |
+| client [65be0f7](https://github.com/PuyaYavari/huddle_client/commit/65be0f7053b5e85079386fb276a4172f2932bd5f) | 2026-12-29 | – | CLAUDE.md: approval screen |
