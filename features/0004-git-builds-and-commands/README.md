@@ -1,6 +1,6 @@
 # Git, builds and commands (host)
 
-**Status:** In progress (agreed 2026-12-30; started 2026-12-29) · discussed together with client 0003 Command runner; the shared decisions are kept here · **Project:** host (`host/`)
+**Status:** Done (2026-12-29; agreed 2026-12-30; started 2026-12-29) · discussed together with client 0003 Command runner; the shared decisions are kept here · **Project:** host (`host/`)
 **Related:** client 0003 Command runner
 **Product feature:** [0001 Core design](../../../features/0001-core-design/README.md)
 
@@ -87,6 +87,15 @@ Built 2026-12-29, with client 0003. Protocol 1.4.
   Also 3 coordinator tests for the new tools and protocol round-trips.
 - **End-to-end (2026-12-29):** the real host CLI with the client's real `Session` and `GitWorkspace` on a sample codebase with a submodule. A named command fetched the code (and the submodule from the host), ran in `mod/` and sent its file back. A recommended change covering a submodule file and a new root file arrived as one diff, and the rejection reached the client. The next command stashed the local changes in the codebase and in `mod`, the allow-list kept the named command, and a build job ran. It found one bug: the first command on a fresh clone reported a stash (fixed).
 - **Not done yet:** the manual try in the Testing list (Adrian runs `run-game` on PuyaCraft from his machine). PuyaCraft has no `huddle.json` yet.
+
+## Live try (2026-12-29)
+Adrian's first real try, from his own Windows PC over Tailscale (his machine on his own Tailscale account, Puya's PC shared with him). The host ran on PuyaCraft with `--lead-console`; `cmd Adrian run-game` was sent twice.
+- Command 1: approved once, his client cloned PuyaCraft and the `mod` submodule from the host, ran `gradlew runClient`; it failed in seconds ("Gradle requires JVM 17 or later ... configured to use JVM 8"): his machine only had Java 8. The failure and output came back as they should. He installed JDK 21 and restarted the client (it passes its environment to commands).
+- Command 2: approved once; built and started Minecraft with Puya Craft 26.3-0.1.0 loaded, created a world; he closed it; exit 0 after 1 min 6 s, output and `run/logs/latest.log` (14 KB) back on the host.
+- Also the first join from a second computer (the plan item from host 0001 / client 0001).
+- Setup snags on his side, none in Huddle: npm not on PATH after installing Node (added `C:\Program Files\nodejs` to his user PATH), Tailscale on a separate account (fixed by sharing Puya's machine), Java 8.
+
+Puya confirmed it and marked the feature Done (2026-12-29).
 
 ## Commits
 | Commit | Date | Release | Change |
