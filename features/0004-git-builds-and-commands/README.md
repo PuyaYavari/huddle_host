@@ -1,6 +1,6 @@
 # Git, builds and commands (host)
 
-**Status:** Agreed (2026-12-30; started 2026-12-29) · discussed together with client 0003 Command runner; the shared decisions are kept here · **Project:** host (`host/`)
+**Status:** In progress (agreed 2026-12-30; started 2026-12-29) · discussed together with client 0003 Command runner; the shared decisions are kept here · **Project:** host (`host/`)
 **Related:** client 0003 Command runner
 **Product feature:** [0001 Core design](../../../features/0001-core-design/README.md)
 
