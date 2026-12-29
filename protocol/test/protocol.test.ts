@@ -32,6 +32,7 @@ const clientMessages = [
   { type: "queue.list", id: "16" },
   { type: "question.handOn", id: "17", questionId: 5, to: "Puya" },
   { type: "activity.list", id: "18", limit: 20 },
+  { type: "approval.decision", id: "19", approvalId: 1, approve: false, note: "not yet" },
 ];
 
 const answerView = { answerId: 1, questionId: 1, question: "Q?", answer: "Yes", by: "Adrian", at: now };
@@ -61,6 +62,7 @@ const hostMessages = [
   { type: "collision", id: "17", collisionId: 1, note: "n", role: "side", a: answerView, b: { ...answerView, answerId: 2, by: "Puya" } },
   { type: "collision.settled", id: "18", collisionId: 1, outcome: "Yes", how: "agreed" },
   { type: "clarification.reply", id: "21", clarificationId: 1, questionId: 1, question: "Q?", text: "?", reply: "!" },
+  { type: "approval", id: "22", approvalId: 1, requestedBy: "lead", what: "git push", why: "share the docs" },
   { type: "queue", id: "19", replyTo: "a", questions: [{ id: 1, topic: "general", text: "Q?", state: "held", assignedTo: null, target: null, waitingSince: now, heldOn: [2] }] },
   { type: "activity", id: "20", replyTo: "a", entries: [{ at: now, kind: "answered", developer: "Adrian", questionId: 1, text: "Yes" }] },
 ];

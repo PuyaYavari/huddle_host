@@ -3,6 +3,8 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { SdkAgentRunner } from "./agent.js";
+import { Coordinator } from "./coordinator.js";
 import { DEFAULT_HAND_ON_MS, Desk } from "./desk.js";
 import { DEFAULT_PORT, Host } from "./host.js";
 import { startLeadConsole } from "./leadconsole.js";
@@ -12,10 +14,12 @@ import { dataDirFor } from "./paths.js";
 import { Store, StoreError } from "./store.js";
 
 const USAGE = `Usage:
-  huddle-host start [--codebase <dir>] [--port ${DEFAULT_PORT}] [--data <dir>] [--tailscale-ip <ip> | --local-only] [--lead-console]
+  huddle-host start [--codebase <dir>] [--port ${DEFAULT_PORT}] [--data <dir>] [--tailscale-ip <ip> | --local-only] [--lead | --lead-console]
   huddle-host invite --name <name> [--role developer|owner]   invite a new developer (the first owner too)
   huddle-host invite --for <name>                             a new device for an existing developer
   huddle-host developers                                      list developers
+  --lead          run the Claude lead and builder (host config: <data>/host.json)
+  --lead-console  type the lead's actions yourself, for trying things
 Common: --codebase <dir> (default: the current folder), --data <dir> (default: a Huddle folder per codebase)`;
 
 const { values, positionals } = parseArgs({
@@ -27,6 +31,7 @@ const { values, positionals } = parseArgs({
     "tailscale-ip": { type: "string" },
     "local-only": { type: "boolean" },
     "lead-console": { type: "boolean" },
+    lead: { type: "boolean" },
     name: { type: "string" },
     role: { type: "string" },
     for: { type: "string" },
@@ -82,8 +87,19 @@ switch (command) {
     log("info", `codebase ${codebase}; data in ${dataDir}`);
     log("info", `hand-on timer: ${Math.round(handOnMs / 60_000)} min`);
     if (!store.owner()) log("info", "no owner yet: run `huddle-host invite --name <you> --role owner` and join with the code");
+    if (values.lead && values["lead-console"]) fail("give --lead or --lead-console, not both");
+    let coordinator: Coordinator | null = null;
     if (values["lead-console"]) startLeadConsole(desk);
+    if (values.lead) {
+      const cfg = readHostConfig(join(dataDir, "host.json"));
+      const runner = new SdkAgentRunner({ cwd: codebase, billing: cfg.billing, ...(cfg.model ? { model: cfg.model } : {}), log: (line) => log("info", line) });
+      coordinator = new Coordinator({ store, desk, host, runner, codebase, log, ...(cfg.leadContextLimit ? { leadContextLimit: cfg.leadContextLimit } : {}) });
+      host.attachApprovals({ pending: () => coordinator!.pendingApprovals(), decide: (id, ok, note) => coordinator!.decideApproval(id, ok, note) });
+      coordinator.start();
+      log("info", `lead: ${cfg.billing === "subscription" ? "Claude subscription (claude login)" : "API key"}${cfg.model ? `, model ${cfg.model}` : ""}`);
+    }
     const shutdown = async () => {
+      await coordinator?.stop();
       await host.stop();
       store.close();
       process.exit(0);
@@ -119,4 +135,22 @@ switch (command) {
   }
   default:
     fail(USAGE);
+}
+
+/** Host-only settings (host 0004 decision 8): billing, model, the lead's context limit. */
+function readHostConfig(file: string): { billing: "subscription" | "apiKey"; model?: string; leadContextLimit?: number } {
+  if (!existsSync(file)) return { billing: "subscription" };
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  } catch (e) {
+    fail(`host.json isn't valid JSON: ${(e as Error).message}`);
+  }
+  const billing = raw.billing ?? "subscription";
+  if (billing !== "subscription" && billing !== "apiKey") fail(`host.json: billing must be "subscription" or "apiKey"`);
+  return {
+    billing,
+    ...(typeof raw.model === "string" ? { model: raw.model } : {}),
+    ...(typeof raw.leadContextLimit === "number" ? { leadContextLimit: raw.leadContextLimit } : {}),
+  };
 }

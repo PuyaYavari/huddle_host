@@ -56,6 +56,12 @@ interface Connection {
 
 type HostState = "running" | "paused" | "shutting_down";
 
+/** Approvals of outward steps (host 0003 decision 4), plugged in by the coordinator. */
+export interface ApprovalHandler {
+  pending(): { approvalId: number; requestedBy: "lead" | "builder"; what: string; why: string }[];
+  decide(approvalId: number, approve: boolean, note?: string): void;
+}
+
 export interface HostEvents {
   online: [developer: Developer];
   offline: [developer: Developer];
@@ -164,6 +170,17 @@ export class Host extends EventEmitter<HostEvents> {
     await Promise.all(this.servers.map((s) => new Promise<void>((r) => { s.closeAllConnections(); s.close(() => r()); })));
     this.wss.close();
     this.log("info", "stopped");
+  }
+
+  private approvals: ApprovalHandler | null = null;
+
+  attachApprovals(handler: ApprovalHandler): void {
+    this.approvals = handler;
+  }
+
+  /** Sends to every connected owner (approvals). */
+  sendToOwner(message: WithoutId<HostMessage>): void {
+    for (const c of this.online.values()) if (c.developer?.role === "owner") this.send(c, message);
   }
 
   /** Host running, or paused e.g. at the usage limit (product decision 25). */
@@ -278,6 +295,16 @@ export class Host extends EventEmitter<HostEvents> {
         clearTimeout(q.timer);
         this.pendingQueries.delete(m.replyTo);
         return m.error !== undefined ? q.reject(new Error(m.error)) : q.resolve(m.state ?? {});
+      }
+      case "approval.decision": {
+        if (!this.ownerOnly(conn, m.id)) return;
+        if (!this.approvals) return this.reject(conn, m.id, "not_allowed", "nothing on this host asks for approvals");
+        try {
+          this.approvals.decide(m.approvalId, m.approve, m.note);
+          return this.send(conn, { type: "ok", replyTo: m.id });
+        } catch (e) {
+          return this.reject(conn, m.id, "conflict", (e as Error).message);
+        }
       }
       default:
         return this.deskMessage(conn, m);
@@ -399,6 +426,9 @@ export class Host extends EventEmitter<HostEvents> {
     this.broadcastStatus(conn);
     // Their open batch, collisions waiting on them, the lead's replies, the waiting count (decision 8).
     this.desk?.connected(developer);
+    if (developer.role === "owner" && this.approvals) {
+      for (const a of this.approvals.pending()) this.send(conn, { type: "approval", ...a });
+    }
   }
 
   // ---- owner actions ----------------------------------------------------------

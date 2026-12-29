@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 /** "major.minor". A different major refuses the connection; a newer minor only adds. */
-export const PROTOCOL_VERSION = "1.2";
+export const PROTOCOL_VERSION = "1.3";
 
 /** The host checks a client's version when it says hello or joins (decision 7). */
 export function checkVersion(
@@ -206,6 +206,15 @@ export const CollisionDecide = z
   })
   .refine((m) => (m.answerId === undefined) !== (m.text === undefined), { message: "give either answerId or text" });
 
+/** Owner: approves or declines an outward step the host's Claude asked for (host 0003 decision 4). */
+export const ApprovalDecision = z.object({
+  type: z.literal("approval.decision"),
+  id,
+  approvalId: z.number().int().positive(),
+  approve: z.boolean(),
+  note: z.string().trim().max(1000).optional(),
+});
+
 export const QueueList = z.object({ type: z.literal("queue.list"), id });
 
 /** Owner: hand a question on by hand, to someone or back to routing (decision 12). */
@@ -229,6 +238,7 @@ export const ClientMessage = z.discriminatedUnion("type", [
   QueueList,
   QuestionHandOn,
   ActivityList,
+  ApprovalDecision,
 ]);
 export type ClientMessage = z.infer<typeof ClientMessage>;
 
@@ -392,6 +402,16 @@ export const ClarificationReply = z.object({
   reply: z.string(),
 });
 
+/** To the owner: the host's Claude asks to take an outward step that isn't handed over (host 0003 decision 4). */
+export const Approval = z.object({
+  type: z.literal("approval"),
+  id,
+  approvalId: z.number().int().positive(),
+  requestedBy: z.enum(["lead", "builder"]),
+  what: z.string(),
+  why: z.string(),
+});
+
 export const Queue = z.object({ type: z.literal("queue"), id, replyTo, questions: z.array(QueueEntry) });
 
 export const Activity = z.object({ type: z.literal("activity"), id, replyTo, entries: z.array(ActivityEntry) });
@@ -414,6 +434,7 @@ export const HostMessage = z.discriminatedUnion("type", [
   Collision,
   CollisionSettled,
   ClarificationReply,
+  Approval,
   Queue,
   Activity,
 ]);

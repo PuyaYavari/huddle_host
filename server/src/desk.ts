@@ -164,6 +164,45 @@ export class Desk extends EventEmitter<DeskEvents> {
     this.changed();
   }
 
+  /** Rewrites a question that isn't answered yet; a delivered one is updated in the holder's batch. */
+  rewrite(questionId: number, rewrite: Rewrite): void {
+    let holder: { developerId: number; batchId: number } | null = null;
+    this.store.transaction(() => {
+      const q = this.question(questionId);
+      if (!["held", "review", "open", "assigned"].includes(q.state)) throw new DeskError("conflict", `question ${questionId} is ${q.state}`);
+      this.applyRewrite(questionId, rewrite);
+      this.log("rewritten", null, questionId, rewrite.text ?? "options changed");
+      if (q.state === "assigned" && q.batch_id !== null) {
+        const b = this.db.prepare("SELECT developer_id FROM batches WHERE id = ?").get(q.batch_id) as Row;
+        holder = { developerId: Number(b.developer_id), batchId: q.batch_id };
+      }
+    });
+    if (holder) {
+      const h = holder as { developerId: number; batchId: number };
+      this.notify(h.developerId, { type: "batch.updated", batchId: h.batchId, question: this.questionView(questionId, h.developerId) });
+    }
+  }
+
+  /** Who works on a topic, and its questions and answers, for the lead (read_topic_state). */
+  topicState(topic: string): { topic: string; claimers: string[]; members: string[]; questions: { id: number; text: string; state: string; answers: string[] }[] } {
+    const path = this.normalizeTopic(topic);
+    const t = this.db.prepare("SELECT id FROM topics WHERE path = ?").get(path) as Row | undefined;
+    const members = t
+      ? (this.db.prepare("SELECT developer_id FROM topic_members WHERE topic_id = ?").all(Number(t.id)) as Row[]).map((r) => this.store.developerById(Number(r.developer_id))!.name)
+      : [];
+    const questions = t
+      ? (this.db.prepare("SELECT id, text, state FROM questions WHERE topic_id = ? ORDER BY id").all(Number(t.id)) as Row[]).map((r) => ({
+          id: Number(r.id),
+          text: String(r.text),
+          state: String(r.state),
+          answers: (this.db.prepare("SELECT a.summary, d.name FROM answers a JOIN developers d ON d.id = a.developer_id WHERE a.question_id = ? ORDER BY a.id").all(Number(r.id)) as Row[]).map(
+            (a) => `${a.name}: ${a.summary}`,
+          ),
+        }))
+      : [];
+    return { topic: path, claimers: this.claimers(path), members, questions };
+  }
+
   /** Drops a question; it may have become moot (decision 8). */
   drop(questionId: number, reason = "dropped by the lead"): void {
     this.store.transaction(() => {

@@ -140,6 +140,63 @@ const MIGRATIONS: string[] = [
    );`,
   // host 0002: a clarification reply is delivered even after its batch was submitted (found in the live try).
   `ALTER TABLE clarifications ADD COLUMN reply_delivered INTEGER NOT NULL DEFAULT 0;`,
+  // host 0003: Claude sessions, the builder queue and its questions, recommended changes, approvals.
+  `CREATE TABLE sessions (
+     id INTEGER PRIMARY KEY,
+     role TEXT NOT NULL CHECK (role IN ('lead', 'builder')),
+     feature TEXT,
+     sdk_session_id TEXT,
+     started_at TEXT NOT NULL,
+     ended_at TEXT,
+     end_reason TEXT,
+     input_tokens INTEGER NOT NULL DEFAULT 0,
+     output_tokens INTEGER NOT NULL DEFAULT 0,
+     context_tokens INTEGER NOT NULL DEFAULT 0,
+     cost_usd REAL NOT NULL DEFAULT 0,
+     handover TEXT
+   );
+   CREATE TABLE builder_queue (
+     id INTEGER PRIMARY KEY,
+     feature TEXT NOT NULL,
+     note TEXT,
+     state TEXT NOT NULL CHECK (state IN ('waiting', 'building', 'done', 'stopped')),
+     queued_at TEXT NOT NULL,
+     started_at TEXT,
+     ended_at TEXT,
+     session_id INTEGER REFERENCES sessions(id)
+   );
+   CREATE TABLE builder_questions (
+     id INTEGER PRIMARY KEY,
+     builder_id INTEGER NOT NULL REFERENCES builder_queue(id),
+     text TEXT NOT NULL,
+     handling TEXT,
+     question_id INTEGER REFERENCES questions(id),
+     answer TEXT,
+     asked_at TEXT NOT NULL,
+     answered_at TEXT
+   );
+   CREATE TABLE recommendations (
+     id INTEGER PRIMARY KEY,
+     developer_id INTEGER NOT NULL REFERENCES developers(id),
+     base_commit TEXT NOT NULL,
+     diff TEXT NOT NULL,
+     note TEXT,
+     state TEXT NOT NULL CHECK (state IN ('received', 'reviewing', 'accepted', 'rejected')),
+     reason TEXT,
+     result_commit TEXT,
+     received_at TEXT NOT NULL,
+     decided_at TEXT
+   );
+   CREATE TABLE approvals (
+     id INTEGER PRIMARY KEY,
+     requested_by TEXT NOT NULL,
+     what TEXT NOT NULL,
+     why TEXT NOT NULL,
+     state TEXT NOT NULL CHECK (state IN ('waiting', 'approved', 'declined')),
+     note TEXT,
+     requested_at TEXT NOT NULL,
+     decided_at TEXT
+   );`,
 ];
 
 export const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;
