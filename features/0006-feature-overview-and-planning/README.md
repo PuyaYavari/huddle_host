@@ -50,6 +50,16 @@ One new migration (decision 12):
 - **plan_history:** id, commit, at, why (proposal title or commit message), files, diff, proposal id (if any).
 Question counts aren't stored: the host computes them from the questions' topics and the features' docs.
 
+## Built (2026-12-30)
+- **Protocol 1.8** (minor; 0.2.x apps keep working without the new sections). Requests: `overview.get` (everyone), and owner only `overview.refresh`, `planning.topics`, `planning.topic`, `planning.open` (subject or feature), `planning.send`, `proposal.apply`, `proposal.reject` (optional reason), `plan.reorder`, `plan.history`, `questions.byFeature`. Pushes: `overview.changed` (the changed keys, whether the order changed; debounced), `planning.message`, `proposal.changed`, `planning.lead` (working or not).
+- **`server/src/planning.ts`**, a host extension (`host.use`): the overview (`setFeature`, `removeFeature`, `setPlanOrder`), question counts from each feature's docs (a product feature adds its project features'), topics (the two default ones, "Feature order" and "Future of the project", one per feature on demand, and those the lead opens with a reason), proposals (`propose` → Apply / Reject → `applied` with the commits and their diff, or `superseded`), owner reorders (checked, stored, written in the order topic and sent to the lead), the plan history, questions by feature for the Owner's boxes.
+- **Lead events have priorities:** the owner's planning messages, applies, rejects with a reason and reorders are `high` (first in line for the lead's next turn); refreshes after pulls and the first build of an empty overview are `low` (only when nothing else waits). Each planning event carries the topic's recent messages and open proposals, so a fresh lead can pick any topic up.
+- **Lead tools** (coordinator): `set_feature`, `remove_feature`, `set_plan_order`, `read_overview`, `reply_topic`, `open_topic`, `propose`, `proposal_applied`, `proposal_superseded`; the lead's instructions explain the overview and planning.
+- **Pulls:** the coordinator compares heads before and after each pull (also a check of the upstream every 10 minutes), hands the changed files to `afterPull` (the features whose docs changed, the plan files, new feature folders → one low event), and records commits touching the plan files in the plan history (with the diff of those files, capped at 200 KB; first sight is the baseline, nothing older is listed).
+- **Store:** a new migration (see Database).
+- **Tests:** `server/test/planning.test.ts` (13: overview and counts, plan order, topics, proposals apply/reject/supersede, reorders, history, pulls, the empty-overview event, owner-only checks), new message samples in `protocol/test/protocol.test.ts`. 176 host and 94 protocol tests pass.
+
 ## Commits
 | Commit | Date | Release | What |
 |---|---|---|---|
+| [8a3641e](https://github.com/PuyaYavari/huddle_host/commit/8a3641ea86aef8cf8636ebfe5a6ac315007536c9) | 2026-12-30 | | Overview, planning topics, proposals, plan history, lead event priorities (protocol 1.8) |
