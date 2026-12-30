@@ -3,7 +3,7 @@
 The central agent service: runs next to the codebase on the host machine, is the only part that talks to Claude (Claude Agent SDK), hands out questions, tracks answers and their dependencies, keeps the record, and sends commands to clients. Product goal, architecture, settled decisions and how we work (including the development process): see the workspace root `../CLAUDE.md`. Feature logs (decisions, reasons, scenarios, commits): `features/`. Related projects (siblings of this folder): `../client`: what developers run to connect.
 
 ## Status
-0001 Connection and protocol and 0002 Store and routing are Done (2026-12-29). 0003 Lead and workers is Done too (2026-12-29); 0004 Git, builds and commands is Done too (2026-12-29; Adrian ran `run-game` on PuyaCraft from his own PC). 0005 Serving the app (the desktop app's installer and updates) is In progress. `--lead-console` remains for trying things by hand without Claude (`cmd`, `job`, `rec` too).
+0001 Connection and protocol and 0002 Store and routing are Done (2026-12-29). 0003 Lead and workers is Done too (2026-12-29); 0004 Git, builds and commands is Done too (2026-12-29; Adrian ran `run-game` on PuyaCraft from his own PC). 0005 Serving the app (the desktop app's installer and updates) is Done (2026-12-30). 0006 Feature overview and planning is being discussed. `--lead-console` remains for trying things by hand without Claude (`cmd`, `job`, `rec` too).
 
 ## Stack
 TypeScript (ESM, strict) on **Node 24 or newer** (for the built-in `node:sqlite`), `ws`, `zod` 4, Vitest. The Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) runs the lead and builder (feature 0003).
