@@ -9,6 +9,6 @@ One folder per feature, numbered in the order the features were started, like a 
 | 0003 | [Lead and workers](0003-lead-and-workers/README.md) | Done | 2026-12-29 | The Claude side: a lead session that coordinates and starts worker sessions, using the store through tools and following the codebase’s CLAUDE.md. |
 | 0004 | [Git, builds and commands](0004-git-builds-and-commands/README.md) | Done | 2026-12-29 | The host’s clone served read-only to clients, the build queue, and sending commands to clients. |
 | 0005 | [Serving the app](0005-serving-the-app/README.md) | Done | 2026-12-29 | The desktop app’s installer and updates, served by the host. |
-| 0006 | [Feature overview and planning](0006-feature-overview-and-planning/README.md) | Discussing | 2026-12-30 | The lead’s feature overview, question counts per feature, planning threads and proposals. |
+| 0006 | [Feature overview and planning](0006-feature-overview-and-planning/README.md) | In progress (Puya) | 2026-12-30 | The lead’s feature overview, question counts per feature, planning threads and proposals. |
 
 Product-wide decisions: `../../CLAUDE.md`. Product features: `../../features/`.
