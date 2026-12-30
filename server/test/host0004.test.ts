@@ -74,8 +74,9 @@ beforeEach(async () => {
   store = new Store(":memory:");
   host = new Host({ store, listen: [{ host: "127.0.0.1", port: 0 }], codebase });
   const send = (id: number, m: Record<string, unknown> & { type: string }) => host.sendTo(id, m as never);
-  commands = new CommandCenter({ store, codebase, dataDir, send });
   jobs = new BuildQueue({ store, codebase, dataDir });
+  // As cli.ts wires it: commands for this machine wait for the build queue (decision 11).
+  commands = new CommandCenter({ store, codebase, dataDir, send, exclusive: (id) => (host.isLocal(id) ? jobs.hold() : null) });
   recs = new Recommendations({ store, dataDir, send });
   host.use(commands);
   host.use(jobs);
@@ -218,6 +219,56 @@ describe("the build queue (decision 7)", () => {
     t.push("1\n2\n3\n4");
     t.push("5\n6");
     expect(t.toString()).toBe("3\n45\n6");
+  });
+});
+
+describe("the host's own computer (decisions 10, 11)", () => {
+  it("tells an app on this machine to use the codebase itself", async () => {
+    const { code } = store.createInvite({ name: "Puya", role: "owner" }, new Date());
+    const c = await TestClient.connect(url);
+    clients.push(c);
+    c.join(code);
+    const w = await c.next("welcome");
+    expect(w.local).toEqual({ codebase });
+  });
+
+  it("a command for this machine waits for a running build, and builds wait for the command", async () => {
+    const local = commands;
+    const { c } = await joinAs("Puya", "owner");
+    const outcomes: CommandOutcome[] = [];
+    local.on("outcome", (o) => outcomes.push(o));
+    const build = jobs.queue("builder", 'node -e "setTimeout(()=>{},400)"');
+    const id = await local.send({ developer: "Puya", command: "hello", why: "try it", askedBy: "lead" });
+    // Not sent while the build runs.
+    const arriving = c.next("command");
+    const early = await Promise.race([arriving.then(() => "sent"), new Promise((r) => setTimeout(() => r("waiting"), 200))]);
+    expect(early).toBe("waiting");
+    await build.done;
+    const cmd = await arriving;
+    expect(cmd.commandId).toBe(id);
+    // While it runs, a new build waits.
+    const second = jobs.queue("builder", "node -e \"console.log('after')\"");
+    await new Promise((r) => setTimeout(r, 200));
+    const list = await c.request({ type: "jobs.list" }, "jobs");
+    expect(list.jobs.at(-1)!.state).toBe("waiting");
+    await c.request({ type: "command.decision", commandId: id, decision: "once" }, "ok");
+    await c.request({ type: "command.result", commandId: id, exitCode: 0, tail: "hi", skipped: [] }, "ok");
+    expect(outcomes[0]).toMatchObject({ commandId: id, state: "done" });
+    expect((await second.done).tail).toBe("after");
+  });
+
+  it("a command cancelled while it waits is never sent", async () => {
+    const local = commands;
+    await joinAs("Puya", "owner");
+    const outcomes: CommandOutcome[] = [];
+    local.on("outcome", (o) => outcomes.push(o));
+    const build = jobs.queue("builder", 'node -e "setTimeout(()=>{},300)"');
+    const id = await local.send({ developer: "Puya", command: "hello", why: "x", askedBy: "lead" });
+    local.cancel(id);
+    await build.done;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(outcomes[0]).toMatchObject({ commandId: id, state: "cancelled", error: "cancelled before it was sent" });
+    expect((await jobs.queue("builder", "hello").done).tail).toBe("hi");
   });
 });
 

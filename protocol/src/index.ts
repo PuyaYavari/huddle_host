@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 /** "major.minor". A different major refuses the connection; a newer minor only adds. */
-export const PROTOCOL_VERSION = "1.6";
+export const PROTOCOL_VERSION = "1.7";
 
 /** The host checks a client's version when it says hello or joins (decision 7). */
 export function checkVersion(
@@ -343,6 +343,8 @@ export const Welcome = z.object({
   app: z.object({ version: z.string().max(40) }).optional(),
   /** What the codebase's commands need (huddle.json), for the app's setup checks (client 0004 decisions 7, 12). */
   requires: z.record(z.string().max(40), z.string().max(40)).optional(),
+  /** Present when the app runs on the host's own computer: it uses the codebase itself, no copy (1.7, host 0004 decision 10). */
+  local: z.object({ codebase: z.string().max(1000) }).optional(),
 });
 
 export const RefusedReason = z.enum([

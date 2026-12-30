@@ -38,6 +38,8 @@ export interface CommandCenterOptions {
   codebase: string;
   dataDir: string;
   send: (developerId: number, message: Record<string, unknown> & { type: string }) => boolean;
+  /** For a developer on the host's own computer: waits for the build queue and holds it (host 0004 decision 11); null otherwise. */
+  exclusive?: (developerId: number) => Promise<() => void> | null;
   log?: Logger;
   now?: () => Date;
 }
@@ -52,6 +54,9 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
   private readonly sendTo: CommandCenterOptions["send"];
   private readonly log: Logger;
   private readonly now: () => Date;
+  private readonly exclusive: CommandCenterOptions["exclusive"];
+  /** Build-queue holds of commands run on the host's own computer, by command id. */
+  private readonly holds = new Map<number, { developerId: number; release: (() => void) | null; cancelled: boolean }>();
 
   constructor(opts: CommandCenterOptions) {
     super();
@@ -61,6 +66,7 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
     this.sendTo = opts.send;
     this.log = opts.log ?? silentLogger;
     this.now = opts.now ?? (() => new Date());
+    this.exclusive = opts.exclusive;
     // Commands that were under way when the host stopped: a late result is still taken.
     this.store.db.prepare("UPDATE commands SET state = 'lost' WHERE state IN ('sent', 'running')").run();
   }
@@ -98,7 +104,7 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
       )
       .run(dev.id, cmd.name ?? null, cmd.run, cmd.cwd ?? null, JSON.stringify(cmd.files ?? []), commit, spec.why, spec.askedBy, spec.builderRequest ?? null, this.iso());
     const id = Number(res.lastInsertRowid);
-    const sent = this.sendTo(dev.id, {
+    const message = {
       type: "command",
       commandId: id,
       ...(cmd.name ? { name: cmd.name } : {}),
@@ -108,7 +114,26 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
       commit,
       why: spec.why,
       ...(requires ? { requires } : {}),
-    });
+    };
+    const waitFor = this.exclusive?.(dev.id) ?? null;
+    if (waitFor) {
+      // On the host's own computer: sent once no build runs, and builds wait until it ends.
+      const hold = { developerId: dev.id, release: null as (() => void) | null, cancelled: false };
+      this.holds.set(id, hold);
+      this.log("info", `command ${id} to ${dev.name} (on the host's computer): waits for the build queue`);
+      void waitFor.then((release) => {
+        hold.release = release;
+        const r = this.row(id);
+        if (hold.cancelled || !this.sendTo(dev.id, message)) {
+          const error = hold.cancelled ? "cancelled before it was sent" : `${dev.name} isn't connected`;
+          this.finish(r, dev, { state: "cancelled", exitCode: null, tail: "", files: [], skipped: [], error });
+          return;
+        }
+        this.log("info", `command ${id} to ${dev.name}: ${cmd.name ?? cmd.run} at ${commit!.slice(0, 7)} (${spec.askedBy}: ${spec.why.slice(0, 80)})`);
+      });
+      return id;
+    }
+    const sent = this.sendTo(dev.id, message);
     if (!sent) {
       this.db.prepare("UPDATE commands SET state = 'lost', error = 'not connected' WHERE id = ?").run(id);
       throw new Error(`${dev.name} isn't connected`);
@@ -118,6 +143,12 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
   }
 
   cancel(commandId: number): void {
+    const hold = this.holds.get(commandId);
+    if (hold && !hold.release) {
+      hold.cancelled = true; // still waiting for the build queue: never sent
+      this.log("info", `command ${commandId} cancelled while waiting for the build queue`);
+      return;
+    }
     const r = this.row(commandId);
     if (r.state !== "sent" && r.state !== "running") throw new Error(`command ${commandId} isn't running (${String(r.state)})`);
     this.sendTo(Number(r.developer_id), { type: "command.cancel", commandId });
@@ -194,6 +225,8 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
 
   private finish(r: Row, developer: Developer, o: Omit<CommandOutcome, "commandId" | "developer" | "what" | "builderRequest" | "askedBy">): void {
     const id = Number(r.id);
+    this.holds.get(id)?.release?.();
+    this.holds.delete(id);
     this.db
       .prepare("UPDATE commands SET state = ?, ended_at = ?, exit_code = ?, tail = ?, stashed = ?, error = ? WHERE id = ?")
       .run(o.state, this.iso(), o.exitCode, o.tail, o.stashed ?? null, o.error ?? null, id);
@@ -206,6 +239,11 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
       askedBy: String(r.asked_by),
       ...o,
     });
+  }
+
+  /** A developer on the host's computer went offline: their commands stop holding the build queue. */
+  developerGone(developerId: number): void {
+    for (const h of this.holds.values()) if (h.developerId === developerId && h.release) h.release();
   }
 
   /** The outcome in words, for the lead or the builder. */

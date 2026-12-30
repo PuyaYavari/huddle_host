@@ -18,6 +18,12 @@ export function isTailscale(addr: string): boolean {
   return /^fd7a:115c:a1e0:/i.test(addr);
 }
 
+/** The same IP, ignoring the IPv4-mapped IPv6 prefix (::ffff:1.2.3.4). */
+export function sameAddress(a: string, b: string): boolean {
+  const n = (x: string) => x.replace(/^::ffff:/i, "").toLowerCase();
+  return n(a) === n(b);
+}
+
 export function isAllowedRemote(addr: string | undefined): boolean {
   return addr !== undefined && (isLoopback(addr) || isTailscale(addr));
 }

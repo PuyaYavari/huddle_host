@@ -21,7 +21,7 @@ import { silentLogger, type Logger } from "./log.js";
 import { serveGit } from "./gitserve.js";
 import { readShared } from "./shared.js";
 import type { AppReleases } from "./apps.js";
-import { isAllowedRemote } from "./net.js";
+import { isAllowedRemote, isLoopback, sameAddress } from "./net.js";
 import { Desk, DeskError } from "./desk.js";
 import { Store, StoreError, type Developer } from "./store.js";
 
@@ -52,6 +52,8 @@ export interface HostOptions {
   codebase?: string;
   /** The desktop app's published builds: /download, /app/, the version in the welcome (host 0005). */
   app?: AppReleases;
+  /** Treat connections from this machine as the host's own computer (default true); tests that play remote developers on one machine turn it off. */
+  localDevelopers?: boolean;
 }
 
 /** Message handlers later features plug in (host 0004: commands, recommended changes, build jobs). */
@@ -88,7 +90,8 @@ export interface HostEvents {
 export class Host extends EventEmitter<HostEvents> {
   private readonly store: Store;
   private readonly log: Logger;
-  private readonly opts: Required<Omit<HostOptions, "store" | "log" | "restore" | "listen" | "desk" | "codebase" | "app">>;
+  private readonly opts: Required<Omit<HostOptions, "store" | "log" | "restore" | "listen" | "desk" | "codebase" | "app" | "localDevelopers">>;
+  private readonly localDevelopers: boolean;
   private readonly app: AppReleases | null;
   readonly desk: Desk | null;
   private readonly codebase: string | null;
@@ -115,6 +118,7 @@ export class Host extends EventEmitter<HostEvents> {
     this.desk = options.desk ?? null;
     this.codebase = options.codebase ?? null;
     this.app = options.app ?? null;
+    this.localDevelopers = options.localDevelopers ?? true;
     this.desk?.attach(
       (developerId, message) => {
         const conn = this.online.get(developerId);
@@ -216,6 +220,18 @@ export class Host extends EventEmitter<HostEvents> {
   }
 
   /** Sends to one developer if they're connected; false otherwise. */
+  /** A connection from this machine: localhost or one of the addresses the host listens on. */
+  private isLocalRemote(remote: string): boolean {
+    if (this.localDevelopers === false) return false;
+    return isLoopback(remote) || this.listenOn.some((l) => sameAddress(l.host, remote));
+  }
+
+  /** Whether a developer is connected from the host's own computer (host 0004 decision 10). */
+  isLocal(developerId: number): boolean {
+    const conn = this.online.get(developerId);
+    return !!conn && this.isLocalRemote(conn.remote);
+  }
+
   sendTo(developerId: number, message: WithoutId<HostMessage>): boolean {
     const conn = this.online.get(developerId);
     if (!conn || conn.ws.readyState !== WebSocket.OPEN) return false;
@@ -509,6 +525,8 @@ export class Host extends EventEmitter<HostEvents> {
       codebase: this.codebaseName,
       ...(this.app?.latest() ? { app: { version: this.app.latest()!.version } } : {}),
       ...this.requiresField(),
+      // On the host's own computer the app uses the codebase itself (host 0004 decision 10).
+      ...(this.codebase && this.isLocalRemote(conn.remote) ? { local: { codebase: this.codebase } } : {}),
     });
     this.emit("online", developer);
     this.broadcastStatus(conn);

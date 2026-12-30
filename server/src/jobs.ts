@@ -49,6 +49,9 @@ export class BuildQueue implements HostExtension {
   readonly ownerOnly = ["jobs.list", "job.cancel"];
   private running: { id: number; child: ChildProcess } | null = null;
   private waiters = new Map<number, (r: JobResult) => void>();
+  /** Holds by commands on the host's own computer: no job runs while one is held (host 0004 decision 11). */
+  private held = false;
+  private holdWaiters: (() => void)[] = [];
 
   constructor(
     private readonly opts: { store: Store; codebase: string; dataDir: string; log?: Logger; now?: () => Date; onDone?: (r: JobResult & { queuedBy: string }) => void },
@@ -126,7 +129,9 @@ export class BuildQueue implements HostExtension {
   }
 
   private next(): void {
-    if (this.running) return;
+    if (this.running || this.held) return;
+    const holder = this.holdWaiters.shift();
+    if (holder) return holder();
     const r = this.db.prepare("SELECT * FROM build_jobs WHERE state = 'waiting' ORDER BY id LIMIT 1").get() as Row | undefined;
     if (!r) return;
     const jobId = Number(r.id);
@@ -156,6 +161,27 @@ export class BuildQueue implements HostExtension {
     };
     child.on("error", (e) => end(null, `couldn't start: ${e.message}`));
     child.on("close", (code) => end(code));
+  }
+
+  /**
+   * Waits until no job runs, then keeps jobs from starting until the returned release is called:
+   * a command run in the codebase itself never shares the folder with a build (host 0004 decision 11).
+   */
+  hold(): Promise<() => void> {
+    return new Promise((resolveHold) => {
+      const grant = () => {
+        this.held = true;
+        let released = false;
+        resolveHold(() => {
+          if (released) return;
+          released = true;
+          this.held = false;
+          this.next();
+        });
+      };
+      if (!this.running && !this.held) grant();
+      else this.holdWaiters.push(grant);
+    });
   }
 
   /** Stops a running job (host shutdown). */

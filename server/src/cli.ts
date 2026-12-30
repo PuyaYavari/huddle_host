@@ -91,8 +91,10 @@ switch (command) {
     const host = new Host({ store, listen, log, desk, codebase, app: new AppReleases(dataDir) });
     // Host 0004: commands to clients, the build queue, recommended changes.
     const send = (id: number, m: Record<string, unknown> & { type: string }) => host.sendTo(id, m as never);
-    const commands = new CommandCenter({ store, codebase, dataDir, send, log });
     const jobs = new BuildQueue({ store, codebase, dataDir, log });
+    // Commands for the host's own computer run in the codebase itself: in line with builds (host 0004 decision 11).
+    const commands = new CommandCenter({ store, codebase, dataDir, send, log, exclusive: (id) => (host.isLocal(id) ? jobs.hold() : null) });
+    host.on("offline", (d) => commands.developerGone(d.id));
     const recommendations = new Recommendations({ store, dataDir, send, log });
     host.use(commands);
     host.use(jobs);
