@@ -30,14 +30,25 @@ The host side of Progress and Planning: the feature overview the lead keeps, the
 | 6 | **Reject takes an optional reason,** which goes to the lead in the thread so it can answer or propose something else. Dropped: rejecting without a reason | Recommended and chosen (2026-12-30) |
 | 7 | **A planning message is first in line for the lead's next turn;** turns aren't interrupted (a half-done doc edit would be risky); the thread shows "The lead is working on …; it answers next." Dropped: interrupting the lead's turn | Recommended and chosen (2026-12-30) |
 | 8 | **The plan history has applied proposals and reorders, plus other commits that change the plan** (e.g. made while discussing a feature): when, why (the proposal or the commit message), the commit(s) and the documents' diff. Dropped: only what was applied in Planning | Recommended and chosen (2026-12-30) |
+| 9 | **Plan commits are those touching the plan files the lead names:** `set_plan_order` also gives the plan's documents (for PuyaCraft `features/README.md` and the project indexes); the host lists every commit touching them, by anyone, with its message and the diff of those files. Dropped: only commits made through Planning (misses changes made while discussing a feature); any feature doc (the history fills with every edit) | Recommended and chosen (2026-12-30) |
+| 10 | **After a pull the host finds what changed and the lead refreshes only that:** the host diffs the old and new HEAD (root and submodules), maps changed files to features by their docs, and gives the lead one low-priority event ("refresh mod 0006, product 0002"); plan files changed → the plan order too; doc folders the overview doesn't know → "new feature docs: …". Dropped: refreshing everything after any pull (more of the subscription) | Recommended and chosen (2026-12-30) |
+| 11 | **Protocol 1.8, a minor version:** request/reply pairs `overview.get`, `planning.threads`, `planning.thread`, `planning.send`, `proposal.apply`, `proposal.reject`, `plan.reorder`, `plan.history`, `overview.refresh`; pushes `overview.changed` (the changed keys), `planning.message`, `proposal.changed`. Apps before 1.8 keep working without the new sections; the app adding them (client 0005) is published with the host. Owner-only: planning threads, proposals, reorder, refresh. Dropped: a major version (would force updates though nothing existing changes) | Recommended and chosen (2026-12-30) |
+| 12 | **Stored in the host's SQLite store** (one new migration), so the overview survives restarts and a fresh lead doesn't rebuild it. Dropped: a JSON file the lead writes (no checks; threads and proposals need the store anyway) | Recommended and chosen (2026-12-30) |
+| 13 | **An empty overview is built at start:** when the host starts (or the overview is empty), it gives the lead a low-priority event to read the docs and call `set_feature` for each feature and `set_plan_order`; the app shows "being built" meanwhile (client 0005 decision 6). Dropped: building only on the owner's Refresh | Recommended and chosen (2026-12-30) |
+| 14 | **Topics can be started by the owner or added by the lead:** the owner starts one with a subject or on a feature; the lead has a tool `open_topic(subject, feature?, why, first message)` to add one when a planning matter comes up, in a planning talk or from what developers raise while working (answers, messages, recommendations, e.g. "Adrian's answer suggests 0008 needs 0006 first"). The owner is told by the badge (client 0005 decision 5). "Thread" in this document means a topic | Puya (2026-12-30): "it can be by the owner directly, or can be added by the lead based on discussions with the lead or even based on discussions by the developers during development" |
 
 ## Open questions
-- Which commits count as "changing the plan" (the plan document's path from the overview).
-- How a refresh is triggered after a pull (which features changed).
-- Protocol messages and versioning.
+None.
 
 ## Database
-To be decided (new tables for the overview, threads, messages, proposals, history).
+One new migration (decision 12):
+- **features:** key (e.g. `product/0003`, `host/0006`, `plan/languages` for plan items without a folder), level (product / project / plan item), parent key, group, name, status, description, milestones (JSON `[{text, done}]`), docs (JSON paths), updated_at.
+- **plan:** the order (JSON keys) and the plan files (JSON paths), one row.
+- **planning_threads:** id, subject, feature key (for a feature's thread), created, last message.
+- **planning_messages:** id, thread, from (owner / lead), text, at.
+- **proposals:** id, thread, title, why, changes (JSON `[{what, before, after}]`), state (open / applying / applied / rejected / superseded), reject reason, commit(s), diff, created, decided.
+- **plan_history:** id, commit, at, why (proposal title or commit message), files, diff, proposal id (if any).
+Question counts aren't stored: the host computes them from the questions' topics and the features' docs.
 
 ## Commits
 | Commit | Date | Release | What |
