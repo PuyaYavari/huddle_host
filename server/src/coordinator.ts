@@ -8,10 +8,11 @@ import { CommandCenter } from "./commands.js";
 import type { BuildQueue, JobResult } from "./jobs.js";
 import type { Recommendations } from "./recommendations.js";
 import type { Desk, Option } from "./desk.js";
-import { commitOwn, pullIfTracking } from "./git.js";
+import { changedFiles, commitOwn, heads, pullIfTracking } from "./git.js";
 import type { Host } from "./host.js";
 import { silentLogger, type Logger } from "./log.js";
 import { guard } from "./ownership.js";
+import type { Planning, Priority } from "./planning.js";
 import type { Store } from "./store.js";
 
 export interface CoordinatorOptions {
@@ -33,6 +34,10 @@ export interface CoordinatorOptions {
   jobs?: BuildQueue;
   recommendations?: Recommendations;
   dataDir?: string;
+  /** Host 0006: the feature overview, planning topics, proposals and plan history. */
+  planning?: Planning;
+  /** How often to look for others' changes upstream while the lead is idle (host 0006 decision 10); 0 turns it off. */
+  upstreamCheckMs?: number;
 }
 
 type Row = Record<string, unknown>;
@@ -58,6 +63,9 @@ export class Coordinator {
   private readonly jobs: BuildQueue | null;
   private readonly recs: Recommendations | null;
   private readonly dataDir: string;
+  private readonly planning: Planning | null;
+  private readonly upstreamCheckMs: number;
+  private upstreamTimer: NodeJS.Timeout | null = null;
 
   private events: string[] = [];
   private timer: NodeJS.Timeout | null = null;
@@ -88,6 +96,8 @@ export class Coordinator {
     this.jobs = opts.jobs ?? null;
     this.recs = opts.recommendations ?? null;
     this.dataDir = opts.dataDir ?? ".";
+    this.planning = opts.planning ?? null;
+    this.upstreamCheckMs = opts.upstreamCheckMs ?? 10 * 60_000;
   }
 
   private get db() {
@@ -120,6 +130,14 @@ export class Coordinator {
     d.on("handedOn", (h) => this.event(`Q${h.questionId} was handed on from ${h.from ?? "nobody"} (${h.note}).`));
     d.on("clarification", (c) => this.event(`Clarification ${c.id} on Q${c.questionId} from ${c.developer}: "${c.text}". Answer with reply_clarification (you may rewrite the question).`));
     d.on("message", (m) => this.event(`Message ${m.id} from ${m.developer}${m.questionId ? ` (about Q${m.questionId})` : ""}: "${m.text}". Answer with reply_message; act on it if it asks for something.`));
+    if (this.planning) {
+      this.planning.on("lead", (text, priority) => this.event(text, priority));
+      this.planning.startCheck();
+      if (this.upstreamCheckMs > 0) {
+        this.upstreamTimer = setInterval(() => void this.checkUpstream(), this.upstreamCheckMs);
+        this.upstreamTimer.unref?.();
+      }
+    }
     d.on("collisionSettled", (c) => this.event(`Collision ${c.id} was settled (${c.how === "agreed" ? "the two agreed" : "the owner decided"}): ${c.outcome}. Write the outcome into the docs.`));
 
     // After a restart: waiting approvals and builder questions lost their waiters.
@@ -135,15 +153,54 @@ export class Coordinator {
   async stop(): Promise<void> {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
+    if (this.upstreamTimer) clearInterval(this.upstreamTimer);
     if (this.resumeTimer) clearTimeout(this.resumeTimer);
     await Promise.allSettled([this.leadRunning, this.builderRunning]);
   }
 
-  /** Something the lead should know; events close together share one turn (decision 1). */
-  event(text: string): void {
-    this.events.push(text);
-    this.log("info", `lead event: ${text.slice(0, 140)}`);
+  /** Something the lead should know; events close together share one turn (decision 1). The owner's planning goes first (host 0006 decision 7), overview refreshes last. */
+  private lowEvents: string[] = [];
+
+  event(text: string, priority: Priority = "normal"): void {
+    if (priority === "high") this.events.unshift(text);
+    else if (priority === "low") this.lowEvents.push(text);
+    else this.events.push(text);
+    this.log("info", `lead event${priority !== "normal" ? ` (${priority})` : ""}: ${text.slice(0, 140)}`);
     this.schedule();
+  }
+
+  /** Low-priority events join a turn only when nothing else is waiting. */
+  private takeEvents(): string[] {
+    if (this.events.length) return this.events.splice(0);
+    return this.lowEvents.splice(0);
+  }
+
+  private get hasEvents(): boolean {
+    return this.events.length > 0 || this.lowEvents.length > 0;
+  }
+
+  /** Pulls and tells the planning what others changed (host 0006 decision 10). */
+  private async pullAndSee(): Promise<void> {
+    const before = this.planning ? await heads(this.codebase) : {};
+    const pullError = await pullIfTracking(this.codebase);
+    if (pullError) this.log("warn", pullError);
+    if (!this.planning) return;
+    const after = await heads(this.codebase);
+    const files = await changedFiles(this.codebase, before, after);
+    if (files.length) {
+      this.planning.afterPull(files);
+      await this.planning.recordHistory();
+    }
+  }
+
+  /** While the lead is idle: look upstream now and then, so merged work shows in the overview. */
+  private async checkUpstream(): Promise<void> {
+    if (this.stopped || this.paused || this.leadRunning || this.timer) return;
+    try {
+      await this.pullAndSee();
+    } catch (e) {
+      this.log("warn", `upstream check: ${(e as Error).message}`);
+    }
   }
 
   private schedule(): void {
@@ -152,7 +209,7 @@ export class Coordinator {
       this.timer = null;
       this.leadRunning = this.leadLoop().finally(() => {
         this.leadRunning = null;
-        if (this.events.length) this.schedule();
+        if (this.hasEvents) this.schedule();
       });
     }, this.debounceMs);
   }
@@ -169,10 +226,18 @@ export class Coordinator {
   // ---- the lead -------------------------------------------------------------------
 
   private async leadLoop(): Promise<void> {
-    while (this.events.length && !this.paused && !this.stopped) {
-      const batch = this.events.splice(0);
-      const pullError = await pullIfTracking(this.codebase);
-      if (pullError) this.log("warn", pullError);
+    this.planning?.leadWorking(true);
+    try {
+      await this.leadTurns();
+    } finally {
+      this.planning?.leadWorking(false);
+    }
+  }
+
+  private async leadTurns(): Promise<void> {
+    while (this.hasEvents && !this.paused && !this.stopped) {
+      const batch = this.takeEvents();
+      await this.pullAndSee();
       const session = this.currentSession("lead");
       const handover = session ? null : this.lastHandover();
       const prompt = [
@@ -183,6 +248,7 @@ export class Coordinator {
         "Act on them with your tools, then end your turn.",
       ].join("\n");
       const result = await this.runTurn("lead", prompt, session, this.leadTools(), LEAD_INSTRUCTIONS);
+      await this.planning?.recordHistory();
       if (result.limit) {
         this.events.unshift(...batch); // nothing is lost: they're handled after the pause
         this.pause(result.limit.reason, result.limit.resetsAt);
@@ -541,6 +607,7 @@ export class Coordinator {
         },
       },
       ...this.leadCommandTools(),
+      ...this.planningTools(),
       this.approvalTool("lead"),
       {
         name: "commit_docs",
@@ -664,6 +731,112 @@ export class Coordinator {
     return tools;
   }
 
+  /** Host 0006 tools for the lead: the feature overview, planning topics, proposals. */
+  private planningTools(): ToolDef[] {
+    const p = this.planning;
+    if (!p) return [];
+    const milestone = z.object({ text: z.string(), done: z.boolean() });
+    const change = z.object({ what: z.string(), before: z.string(), after: z.string() });
+    return [
+      {
+        name: "set_feature",
+        description:
+          "Add or update one feature of the overview shown in the app's Progress and Planning (host 0006). key: a stable id, e.g. \"product/0003\", \"mod/0008\", or \"plan/languages\" for a plan item without a folder. level: product, project (parent: its product feature's key) or plan. group: the feature group's name, if any. status as in the docs (Discussing, Agreed, In progress (Puya), Done, Postponed, Dropped; plan items: Agreed or Not scheduled). description: a few sentences, markdown. milestones: a short checklist, done or not (e.g. discussed, documents agreed, built, tested, confirmed, plus the steps its document lists). docs: its documents' paths in the codebase (questions on them count for it). Call it whenever a feature's docs change.",
+        schema: {
+          key: z.string(),
+          level: z.enum(["product", "project", "plan"]),
+          parent: z.string().optional(),
+          group: z.string().optional(),
+          name: z.string(),
+          status: z.string(),
+          description: z.string(),
+          milestones: z.array(milestone).max(50),
+          docs: z.array(z.string()).max(50),
+        },
+        handler: async (a) => {
+          p.setFeature({
+            key: String(a.key),
+            level: a.level as "product" | "project" | "plan",
+            parent: a.parent ? String(a.parent) : null,
+            group: a.group ? String(a.group) : null,
+            name: String(a.name),
+            status: String(a.status),
+            description: String(a.description),
+            milestones: a.milestones as { text: string; done: boolean }[],
+            docs: (a.docs as string[]) ?? [],
+          });
+          return `feature ${a.key} set`;
+        },
+      },
+      {
+        name: "remove_feature",
+        description: "Remove a feature from the overview (e.g. a plan item that became a numbered feature under another key).",
+        schema: { key: z.string() },
+        handler: async (a) => {
+          p.removeFeature(String(a.key));
+          return `feature ${a.key} removed`;
+        },
+      },
+      {
+        name: "set_plan_order",
+        description:
+          "The plan's order, by feature key: what's next first (agreed items in order, then unscheduled ones), as the plan documents say. files: the plan's documents (e.g. features/README.md and the project indexes): every commit touching them shows in the plan history.",
+        schema: { keys: z.array(z.string()), files: z.array(z.string()).optional() },
+        handler: async (a) => {
+          p.setPlanOrder(a.keys as string[], a.files as string[] | undefined);
+          return "plan order set";
+        },
+      },
+      {
+        name: "read_overview",
+        description: "The feature overview as the app shows it: features with status, milestones, docs and question counts, and the plan order.",
+        schema: {},
+        handler: async () => JSON.stringify(p.overview(), null, 1),
+      },
+      {
+        name: "reply_topic",
+        description: "Answer the owner in a planning topic (markdown is fine: lists, tables).",
+        schema: { topicId: z.number().int(), text: z.string() },
+        handler: async (a) => {
+          p.leadReply(Number(a.topicId), String(a.text));
+          return "sent to the owner";
+        },
+      },
+      {
+        name: "open_topic",
+        description:
+          "Add a planning topic for the owner when a planning matter comes up: in a planning talk, or from what developers raise while working (answers, messages, recommendations), e.g. a dependency between features, a scope that grew, an order that no longer fits. feature: the feature's key if it's about one (its existing topic is used). why: one line on what raised it. message: your first message.",
+        schema: { subject: z.string(), feature: z.string().optional(), why: z.string(), message: z.string() },
+        handler: async (a) => `topic ${p.leadOpen(String(a.subject), a.feature ? String(a.feature) : undefined, String(a.why), String(a.message))} opened`,
+      },
+      {
+        name: "propose",
+        description:
+          "Propose a change to the plan or a feature in a planning topic; the owner applies or rejects it. title: short. why: the reason. changes: each with what changes and before → after in a few lines (e.g. what \"Plan order\", before \"0006, 0008\", after \"0008, 0006\"). Applying comes back to you as an event to carry out.",
+        schema: { topicId: z.number().int(), title: z.string(), why: z.string(), changes: z.array(change).min(1).max(20) },
+        handler: async (a) => `proposal ${p.propose(Number(a.topicId), String(a.title), String(a.why), a.changes as { what: string; before: string; after: string }[])} shown to the owner`,
+      },
+      {
+        name: "proposal_applied",
+        description: "You carried out an applied proposal: give its commits as \"<repo>@<hash>\" (repo \".\" for the root, e.g. \"mod@1a2b3c4\"). The diff is attached for the owner.",
+        schema: { proposalId: z.number().int(), commits: z.array(z.string()) },
+        handler: async (a) => {
+          await p.applied(Number(a.proposalId), a.commits as string[]);
+          return `proposal ${a.proposalId} marked applied`;
+        },
+      },
+      {
+        name: "proposal_superseded",
+        description: "An applied (or open) proposal no longer fits the current docs: say why; then propose again if there's a new way.",
+        schema: { proposalId: z.number().int(), why: z.string() },
+        handler: async (a) => {
+          p.superseded(Number(a.proposalId), String(a.why));
+          return `proposal ${a.proposalId} superseded`;
+        },
+      },
+    ];
+  }
+
   /** Host 0004 tools for the builder. */
   private builderCommandTools(builderId: number, feature: string): ToolDef[] {
     const tools: ToolDef[] = [];
@@ -760,7 +933,7 @@ export class Coordinator {
 
 const LEAD_INSTRUCTIONS = `
 # You are the lead of Huddle on this codebase
-Several developers work on this codebase through Huddle: they answer question batches in a terminal client. You run on the host machine, in the host's clone. Nobody reads your text replies: people only see what you send through your Huddle tools (mcp__huddle__*).
+Several developers work on this codebase through Huddle: they answer question batches in the Huddle desktop app. You run on the host machine, in the host's clone. Nobody reads your text replies: people only see what you send through your Huddle tools (mcp__huddle__*).
 
 - Follow the codebase's CLAUDE.md for the development process. Where it says to ask the user (e.g. with AskUserQuestion), use the \`ask\` tool instead: the first option is the recommended one; group related questions of one topic with the same \`group\` (about 4 per batch); link a question to the earlier questions it depends on with \`dependsOn\`.
 - The topic of a question is the feature document it belongs to (its path), or "general".
@@ -771,6 +944,8 @@ Several developers work on this codebase through Huddle: they answer question ba
 - When the builder reports done, ask a developer to try it and confirm (an \`ask\` question), then \`build_feedback\`. To have it run on their machine first, use \`client_command\` (e.g. a named command from huddle.json such as run-game); the result and what they report come as events.
 - Recommended code changes from developers come as events: check them against the docs and pass them on with \`review_recommendation\`.
 - Outward steps the CLAUDE.md doesn't hand over (pushes, releases, accounts, secrets) need \`request_approval\` first; the decision comes later as an event.
+- Keep the feature overview current (the app's Progress and Planning): after you change a feature's docs, call \`set_feature\` for it (and \`set_plan_order\` when the plan changes). Events tell you when it's empty or when others' changes came in.
+- Planning: the owner talks with you in topics. Answer with \`reply_topic\`; suggest changes to the plan or a feature as a \`propose\`al, which the owner applies (then you carry it out and call \`proposal_applied\`) or rejects. When a planning matter comes up from developers' work, add a topic with \`open_topic\`.
 - Keep turns short. When there is nothing to do, end your turn.
 `;
 

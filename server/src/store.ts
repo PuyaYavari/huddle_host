@@ -244,6 +244,63 @@ const MIGRATIONS: string[] = [
    ALTER TABLE recommendations ADD COLUMN outcome_delivered INTEGER NOT NULL DEFAULT 0;`,
   // A question the lead addressed to one developer: it waits for them (host 0002 decision 16).
   `ALTER TABLE questions ADD COLUMN for_id INTEGER REFERENCES developers(id);`,
+  // Progress and planning (host 0006 decision 12): the lead's feature overview, the plan,
+  // planning topics with their messages and proposals, and the plan history.
+  `CREATE TABLE features (
+     key TEXT PRIMARY KEY,
+     level TEXT NOT NULL CHECK (level IN ('product', 'project', 'plan')),
+     parent TEXT,
+     group_name TEXT,
+     name TEXT NOT NULL,
+     status TEXT NOT NULL,
+     description TEXT NOT NULL,
+     milestones TEXT NOT NULL,
+     docs TEXT NOT NULL,
+     updated_at TEXT NOT NULL
+   );
+   CREATE TABLE plan (
+     id INTEGER PRIMARY KEY CHECK (id = 1),
+     ordering TEXT NOT NULL,
+     files TEXT NOT NULL,
+     history_since TEXT NOT NULL DEFAULT '{}'
+   );
+   CREATE TABLE planning_topics (
+     id INTEGER PRIMARY KEY,
+     subject TEXT NOT NULL,
+     feature TEXT,
+     started_by TEXT NOT NULL CHECK (started_by IN ('owner', 'lead')),
+     why TEXT,
+     created_at TEXT NOT NULL
+   );
+   CREATE TABLE planning_messages (
+     id INTEGER PRIMARY KEY,
+     topic_id INTEGER NOT NULL REFERENCES planning_topics(id),
+     sender TEXT NOT NULL CHECK (sender IN ('owner', 'lead')),
+     text TEXT NOT NULL,
+     at TEXT NOT NULL
+   );
+   CREATE TABLE proposals (
+     id INTEGER PRIMARY KEY,
+     topic_id INTEGER NOT NULL REFERENCES planning_topics(id),
+     title TEXT NOT NULL,
+     why TEXT NOT NULL,
+     changes TEXT NOT NULL,
+     state TEXT NOT NULL CHECK (state IN ('open', 'applying', 'applied', 'rejected', 'superseded')),
+     reason TEXT,
+     commits TEXT NOT NULL DEFAULT '[]',
+     diff TEXT,
+     created_at TEXT NOT NULL,
+     decided_at TEXT
+   );
+   CREATE TABLE plan_history (
+     id INTEGER PRIMARY KEY,
+     commit_ref TEXT NOT NULL UNIQUE,
+     at TEXT NOT NULL,
+     why TEXT NOT NULL,
+     files TEXT NOT NULL,
+     diff TEXT NOT NULL,
+     proposal_id INTEGER REFERENCES proposals(id)
+   );`,
 ];
 
 export const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;

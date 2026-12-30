@@ -74,3 +74,102 @@ export async function pullIfTracking(repo: string): Promise<string | null> {
   const pull = await git(repo, ["pull", "--ff-only", "--recurse-submodules"]);
   return pull.code === 0 ? null : `git pull failed: ${pull.out.split("\n").slice(-2).join(" ")}`;
 }
+
+// ---- what changed (host 0006 decisions 8-10) ------------------------------------------
+
+/** The codebase's repos: "." and each submodule's folder. */
+export async function repos(codebase: string): Promise<string[]> {
+  const r = await git(codebase, ["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"]);
+  const subs = r.code === 0 ? r.out.split(/\r?\n/).map((l) => l.split(" ")[1]).filter((p): p is string => !!p && existsSync(join(codebase, p, ".git"))) : [];
+  return [".", ...subs];
+}
+
+/** Each repo's HEAD, to see what a pull brought. */
+export async function heads(codebase: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const repo of await repos(codebase)) {
+    const r = await git(resolve(codebase, repo), ["rev-parse", "HEAD"]);
+    if (r.code === 0) out[repo] = r.out.trim();
+  }
+  return out;
+}
+
+const prefixed = (repo: string, path: string) => (repo === "." ? path : `${repo}/${path}`).replace(/\\/g, "/");
+
+/** Files changed between two sets of HEADs, as paths in the codebase (e.g. "mod/features/0006/README.md"). */
+export async function changedFiles(codebase: string, before: Record<string, string>, after: Record<string, string>): Promise<string[]> {
+  const files: string[] = [];
+  for (const [repo, head] of Object.entries(after)) {
+    const old = before[repo];
+    if (!old || old === head) continue;
+    const r = await git(resolve(codebase, repo), ["diff", "--name-only", old, head]);
+    if (r.code === 0) files.push(...r.out.split(/\r?\n/).filter(Boolean).map((f) => prefixed(repo, f)));
+  }
+  return files;
+}
+
+/** Which repo a codebase path is in, and the path inside it. */
+export function splitRepo(path: string, repoList: string[]): { repo: string; inner: string } {
+  const p = path.replace(/\\/g, "/");
+  const sub = repoList.filter((r) => r !== "." && p.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0];
+  return sub ? { repo: sub, inner: p.slice(sub.length + 1) } : { repo: ".", inner: p };
+}
+
+export interface PlanCommit {
+  ref: string;
+  at: string;
+  message: string;
+  files: string[];
+  diff: string;
+}
+
+const DIFF_CAP = 200 * 1024;
+
+/**
+ * Commits touching the plan files since the last ones seen (decision 9), per repo. A repo seen
+ * for the first time only records where it is: the history starts then, not with the whole past.
+ */
+export async function planCommits(codebase: string, files: string[], since: Record<string, string>): Promise<{ commits: PlanCommit[]; seen: Record<string, string> }> {
+  const repoList = await repos(codebase);
+  const byRepo = new Map<string, string[]>();
+  for (const f of files) {
+    const { repo, inner } = splitRepo(f, repoList);
+    byRepo.set(repo, [...(byRepo.get(repo) ?? []), inner]);
+  }
+  const commits: PlanCommit[] = [];
+  const seen = { ...since };
+  for (const [repo, inner] of byRepo) {
+    const cwd = resolve(codebase, repo);
+    const head = await git(cwd, ["rev-parse", "HEAD"]);
+    if (head.code !== 0) continue;
+    const from = since[repo];
+    seen[repo] = head.out.trim();
+    if (!from || from === seen[repo]) continue;
+    const log = await git(cwd, ["log", "--reverse", "--format=%H%x1f%cI%x1f%s", `${from}..HEAD`, "--", ...inner]);
+    if (log.code !== 0) continue;
+    for (const line of log.out.split(/\r?\n/).filter(Boolean)) {
+      const [hash, at, message] = line.split("\x1f") as [string, string, string];
+      const names = await git(cwd, ["show", "--format=", "--name-only", hash, "--", ...inner]);
+      const diff = await git(cwd, ["show", "--format=", hash, "--", ...inner]);
+      commits.push({
+        ref: `${repo}@${hash}`,
+        at: new Date(at).toISOString(),
+        message: message ?? "",
+        files: names.out.split(/\r?\n/).filter(Boolean).map((f) => prefixed(repo, f)),
+        diff: diff.out.length > DIFF_CAP ? `${diff.out.slice(0, DIFF_CAP)}\n… (cut at 200 KB)` : diff.out,
+      });
+    }
+  }
+  return { commits, seen };
+}
+
+/** The diff of whole commits ("<repo>@<hash>"), for an applied proposal. */
+export async function commitsDiff(codebase: string, refs: string[]): Promise<string> {
+  let out = "";
+  for (const ref of refs) {
+    const [repo, hash] = ref.includes("@") ? (ref.split("@") as [string, string]) : [".", ref];
+    const r = await git(resolve(codebase, repo), ["show", "--format=commit %H%n%s%n", hash]);
+    out += (r.code === 0 ? r.out : `(${ref}: ${r.out})`) + "\n";
+  }
+  return out.length > DIFF_CAP ? `${out.slice(0, DIFF_CAP)}\n… (cut at 200 KB)` : out;
+}

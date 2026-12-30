@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 /** "major.minor". A different major refuses the connection; a newer minor only adds. */
-export const PROTOCOL_VERSION = "1.7";
+export const PROTOCOL_VERSION = "1.8";
 
 /** The host checks a client's version when it says hello or joins (decision 7). */
 export function checkVersion(
@@ -287,6 +287,37 @@ export const ActivityList = z.object({ type: z.literal("activity.list"), id, lim
 /** Your own conversation with the lead: messages, replies, clarifications (host 0005, client 0004 decision 10). */
 export const MessagesHistory = z.object({ type: z.literal("messages.history"), id });
 
+// ---- progress and planning: client side (host 0006, client 0005) -------------
+
+const TopicId = z.number().int().positive();
+const ProposalId = z.number().int().positive();
+export const FeatureKey = z.string().trim().min(1).max(120);
+
+/** The feature overview and the plan order (everyone; decisions 1-4, 8). */
+export const OverviewGet = z.object({ type: z.literal("overview.get"), id });
+/** Owner: asks the lead to refresh the whole overview (decision 11). */
+export const OverviewRefresh = z.object({ type: z.literal("overview.refresh"), id });
+/** Owner: the planning topics (decision 14). */
+export const PlanningTopics = z.object({ type: z.literal("planning.topics"), id });
+/** Owner: one topic with its messages and proposals. */
+export const PlanningTopic = z.object({ type: z.literal("planning.topic"), id, topicId: TopicId });
+/** Owner: starts a topic with a subject, or opens a feature's topic (made if it isn't there yet). */
+export const PlanningOpen = z
+  .object({ type: z.literal("planning.open"), id, subject: z.string().trim().min(1).max(200).optional(), feature: FeatureKey.optional() })
+  .refine((m) => m.subject !== undefined || m.feature !== undefined, { message: "give a subject or a feature" });
+/** Owner: writes in a topic; the lead answers next (decision 7). */
+export const PlanningSend = z.object({ type: z.literal("planning.send"), id, topicId: TopicId, text: Text });
+/** Owner: applies a proposal; the lead makes the change (decision 3). */
+export const ProposalApply = z.object({ type: z.literal("proposal.apply"), id, proposalId: ProposalId });
+/** Owner: rejects a proposal, optionally saying why (decision 6). */
+export const ProposalReject = z.object({ type: z.literal("proposal.reject"), id, proposalId: ProposalId, reason: z.string().trim().max(OTHER_MAX).optional() });
+/** Owner: a new plan order, dragged in the app (decision 7). */
+export const PlanReorder = z.object({ type: z.literal("plan.reorder"), id, keys: z.array(FeatureKey).min(1).max(500) });
+/** Owner: the plan history (decision 8). */
+export const PlanHistory = z.object({ type: z.literal("plan.history"), id, limit: z.number().int().min(1).max(500).optional() });
+/** Owner: open and answered questions grouped by feature (product 0003 decision 10). */
+export const QuestionsByFeature = z.object({ type: z.literal("questions.byFeature"), id });
+
 export const ClientMessage = z.discriminatedUnion("type", [
   Hello,
   Join,
@@ -313,6 +344,17 @@ export const ClientMessage = z.discriminatedUnion("type", [
   JobsList,
   JobCancel,
   MessagesHistory,
+  OverviewGet,
+  OverviewRefresh,
+  PlanningTopics,
+  PlanningTopic,
+  PlanningOpen,
+  PlanningSend,
+  ProposalApply,
+  ProposalReject,
+  PlanReorder,
+  PlanHistory,
+  QuestionsByFeature,
 ]);
 export type ClientMessage = z.infer<typeof ClientMessage>;
 
@@ -560,6 +602,105 @@ export const HistoryEntry = z.object({
 export type HistoryEntry = z.infer<typeof HistoryEntry>;
 export const Messages = z.object({ type: z.literal("messages"), id, replyTo, entries: z.array(HistoryEntry) });
 
+// ---- progress and planning: host side (host 0006, client 0005) ----------------
+
+export const Milestone = z.object({ text: z.string().max(300), done: z.boolean() });
+/** One feature of the overview the lead keeps (decision 1), with the host's question counts (decision 2). */
+export const FeatureView = z.object({
+  key: FeatureKey,
+  /** product feature, project feature, or a plan item without a folder yet. */
+  level: z.enum(["product", "project", "plan"]),
+  parent: FeatureKey.nullable(),
+  group: z.string().max(120).nullable(),
+  name: z.string().max(200),
+  status: z.string().max(80),
+  description: z.string().max(8000),
+  milestones: z.array(Milestone).max(50),
+  docs: z.array(z.string().max(500)).max(50),
+  /** Questions on its docs; a product feature includes its project features'. */
+  questions: z.object({ unanswered: z.number().int().nonnegative(), total: z.number().int().nonnegative() }),
+  updatedAt: z.iso.datetime(),
+});
+export type FeatureView = z.infer<typeof FeatureView>;
+export const Overview = z.object({
+  type: z.literal("overview"),
+  id,
+  replyTo,
+  features: z.array(FeatureView),
+  /** The plan order, by key. */
+  order: z.array(FeatureKey),
+  /** True while the lead builds the first overview (client 0005 decision 6). */
+  building: z.boolean(),
+});
+/** Pushed when features or the order changed, so the app can highlight them (decision 9). */
+export const OverviewChanged = z.object({ type: z.literal("overview.changed"), id, keys: z.array(FeatureKey), order: z.boolean() });
+
+export const TopicView = z.object({
+  id: TopicId,
+  subject: z.string(),
+  feature: FeatureKey.nullable(),
+  startedBy: z.enum(["owner", "lead"]),
+  /** Why the lead added it (decision 14). */
+  why: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+  lastAt: z.iso.datetime(),
+  lastFrom: z.enum(["owner", "lead"]).nullable(),
+  openProposals: z.number().int().nonnegative(),
+});
+export const PlanningMessageView = z.object({ id: z.number().int().positive(), topicId: TopicId, from: z.enum(["owner", "lead"]), text: z.string(), at: z.iso.datetime() });
+export const ProposalChange = z.object({ what: z.string().max(300), before: z.string().max(4000), after: z.string().max(4000) });
+export const ProposalView = z.object({
+  id: ProposalId,
+  topicId: TopicId,
+  title: z.string(),
+  why: z.string(),
+  changes: z.array(ProposalChange),
+  state: z.enum(["open", "applying", "applied", "rejected", "superseded"]),
+  /** The reject reason, or why the lead couldn't apply it. */
+  reason: z.string().nullable(),
+  commits: z.array(z.string()),
+  diff: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+  decidedAt: z.iso.datetime().nullable(),
+});
+export const Topics = z.object({ type: z.literal("topics"), id, replyTo, topics: z.array(TopicView) });
+export const Topic = z.object({
+  type: z.literal("topic"),
+  id,
+  replyTo,
+  topic: TopicView,
+  messages: z.array(PlanningMessageView),
+  proposals: z.array(ProposalView),
+  /** The lead is in a turn: a new message waits for the next one (decision 7). */
+  leadWorking: z.boolean(),
+});
+/** Pushed to the owner: a new message in a topic (also a topic the lead added). */
+export const PlanningMessage = z.object({ type: z.literal("planning.message"), id, topic: TopicView, message: PlanningMessageView });
+export const ProposalChanged = z.object({ type: z.literal("proposal.changed"), id, proposal: ProposalView });
+/** Pushed to the owner when the lead starts or ends a turn. */
+export const PlanningLead = z.object({ type: z.literal("planning.lead"), id, working: z.boolean() });
+
+export const HistoryItem = z.object({
+  id: z.number().int().positive(),
+  at: z.iso.datetime(),
+  why: z.string(),
+  /** "<repo>@<hash>", repo "." for the root. */
+  commit: z.string(),
+  files: z.array(z.string()),
+  diff: z.string(),
+  proposalId: ProposalId.nullable(),
+});
+export const History = z.object({ type: z.literal("history"), id, replyTo, items: z.array(HistoryItem) });
+
+export const AnsweredView = z.object({ questionId: QuestionId, text: z.string(), by: DeveloperName, answer: z.string(), at: z.iso.datetime() });
+export const FeatureQuestions = z.object({
+  type: z.literal("feature.questions"),
+  id,
+  replyTo,
+  /** In plan order; key null is "General" (questions on no known feature), last. */
+  groups: z.array(z.object({ key: FeatureKey.nullable(), name: z.string(), unanswered: z.array(QueueEntry), answered: z.array(AnsweredView) })),
+});
+
 export const HostMessage = z.discriminatedUnion("type", [
   Welcome,
   Refused,
@@ -587,6 +728,15 @@ export const HostMessage = z.discriminatedUnion("type", [
   Jobs,
   AppAvailable,
   Messages,
+  Overview,
+  OverviewChanged,
+  Topics,
+  Topic,
+  PlanningMessage,
+  ProposalChanged,
+  PlanningLead,
+  History,
+  FeatureQuestions,
 ]);
 export type HostMessage = z.infer<typeof HostMessage>;
 

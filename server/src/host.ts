@@ -262,6 +262,11 @@ export class Host extends EventEmitter<HostEvents> {
     this.approvals = handler;
   }
 
+  /** Sends to everyone connected (the feature overview changed, host 0006). */
+  broadcast(message: WithoutId<HostMessage>): void {
+    for (const c of this.online.values()) if (c.developer) this.send(c, message);
+  }
+
   /** Sends to every connected owner (approvals). */
   sendToOwner(message: WithoutId<HostMessage>): void {
     for (const c of this.online.values()) if (c.developer?.role === "owner") this.send(c, message);
@@ -616,7 +621,8 @@ export class Host extends EventEmitter<HostEvents> {
   }
 
   private reject(conn: Connection, replyTo: string | undefined, code: "bad_message" | "not_allowed" | "not_found" | "conflict" | "unknown_type", message: string): void {
-    this.send(conn, { type: "error", ...(replyTo ? { replyTo } : {}), code, message });
+    // The protocol caps an error's text at 500 characters (a long list of expected types would pass it).
+    this.send(conn, { type: "error", ...(replyTo ? { replyTo } : {}), code, message: message.length > 500 ? `${message.slice(0, 497)}...` : message });
   }
 
   private storeError(conn: Connection, replyTo: string, e: unknown): void {

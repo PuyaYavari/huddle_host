@@ -9,6 +9,7 @@ import { AppReleases, KEEP_BUILDS } from "./apps.js";
 import { CommandCenter } from "./commands.js";
 import { Coordinator } from "./coordinator.js";
 import { BuildQueue } from "./jobs.js";
+import { Planning } from "./planning.js";
 import { Recommendations } from "./recommendations.js";
 import { DEFAULT_AGE_LIMIT_MS, DEFAULT_HAND_ON_MS, Desk } from "./desk.js";
 import { DEFAULT_PORT, Host } from "./host.js";
@@ -99,6 +100,9 @@ switch (command) {
     host.use(commands);
     host.use(jobs);
     host.use(recommendations);
+    // Host 0006: the feature overview, planning topics, proposals, the plan history.
+    const planning = new Planning({ store, codebase, log, broadcast: (m) => host.broadcast(m), sendToOwner: (m) => host.sendToOwner(m), queue: () => desk.queue() });
+    host.use(planning);
     try {
       await host.start();
     } catch (e) {
@@ -113,7 +117,7 @@ switch (command) {
     if (values.lead) {
       const cfg = readHostConfig(join(dataDir, "host.json"));
       const runner = new SdkAgentRunner({ cwd: codebase, billing: cfg.billing, ...(cfg.model ? { model: cfg.model } : {}), log: (line) => log("info", line) });
-      coordinator = new Coordinator({ store, desk, host, runner, codebase, log, commands, jobs, recommendations, dataDir, ...(cfg.leadContextLimit ? { leadContextLimit: cfg.leadContextLimit } : {}) });
+      coordinator = new Coordinator({ store, desk, host, runner, codebase, log, commands, jobs, recommendations, dataDir, planning, ...(cfg.leadContextLimit ? { leadContextLimit: cfg.leadContextLimit } : {}) });
       host.attachApprovals({ pending: () => coordinator!.pendingApprovals(), decide: (id, ok, note) => coordinator!.decideApproval(id, ok, note) });
       coordinator.start();
       coordinator.event("The host started. Check the feature index, the docs and the open questions (read_queue), and carry on with whatever is due.");

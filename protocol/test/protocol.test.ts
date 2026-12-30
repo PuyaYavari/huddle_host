@@ -44,6 +44,18 @@ const clientMessages = [
   { type: "jobs.list", id: "26" },
   { type: "messages.history", id: "27" },
   { type: "job.cancel", id: "27", jobId: 2 },
+  { type: "overview.get", id: "40" },
+  { type: "overview.refresh", id: "41" },
+  { type: "planning.topics", id: "42" },
+  { type: "planning.topic", id: "43", topicId: 1 },
+  { type: "planning.open", id: "44", feature: "mod/0008" },
+  { type: "planning.open", id: "45", subject: "Release in spring?" },
+  { type: "planning.send", id: "46", topicId: 1, text: "Why 0008 first?" },
+  { type: "proposal.apply", id: "47", proposalId: 2 },
+  { type: "proposal.reject", id: "48", proposalId: 2, reason: "Too early" },
+  { type: "plan.reorder", id: "49", keys: ["mod/0008", "mod/0006"] },
+  { type: "plan.history", id: "50", limit: 20 },
+  { type: "questions.byFeature", id: "51" },
 ];
 
 const answerView = { answerId: 1, questionId: 1, question: "Q?", answer: "Yes", by: "Adrian", at: now };
@@ -53,7 +65,24 @@ const questionView = {
 };
 
 const status = { state: "running", online: [{ name: "Puya", role: "owner" }] };
+const feature = {
+  key: "mod/0008", level: "project", parent: "product/0003", group: "Villager AI", name: "Offline life", status: "Discussing", description: "Villagers live on.",
+  milestones: [{ text: "discussed", done: true }], docs: ["mod/features/0008/README.md"], questions: { unanswered: 2, total: 5 }, updatedAt: now,
+};
+const topicView = { id: 1, subject: "Feature order", feature: null, startedBy: "lead", why: "Adrian's answer", createdAt: now, lastAt: now, lastFrom: "lead", openProposals: 1 };
+const proposal = { id: 2, topicId: 1, title: "0008 first", why: "needed sooner", changes: [{ what: "Plan order", before: "0006, 0008", after: "0008, 0006" }], state: "applied", reason: null, commits: [".@abc"], diff: "+1. 0008", createdAt: now, decidedAt: now };
+const message = { id: 3, topicId: 1, from: "owner", text: "Why?", at: now };
+const queueEntry = { id: 1, topic: "general", text: "Q?", state: "open", assignedTo: null, target: null, waitingSince: now, heldOn: [] };
 const hostMessages = [
+  { type: "overview", id: "60", replyTo: "a", features: [feature], order: ["mod/0008"], building: false },
+  { type: "overview.changed", id: "61", keys: ["mod/0008"], order: true },
+  { type: "topics", id: "62", replyTo: "a", topics: [topicView] },
+  { type: "topic", id: "63", replyTo: "a", topic: topicView, messages: [message], proposals: [proposal], leadWorking: true },
+  { type: "planning.message", id: "64", topic: topicView, message },
+  { type: "proposal.changed", id: "65", proposal },
+  { type: "planning.lead", id: "66", working: false },
+  { type: "history", id: "67", replyTo: "a", items: [{ id: 1, at: now, why: "0008 first", commit: ".@abc", files: ["features/README.md"], diff: "-x\n+y", proposalId: 2 }] },
+  { type: "feature.questions", id: "68", replyTo: "a", groups: [{ key: null, name: "General", unanswered: [queueEntry], answered: [{ questionId: 2, text: "Q2?", by: "Adrian", answer: "Yes", at: now }] }] },
   { type: "welcome", id: "1", replyTo: "a", developer: { name: "Puya", role: "owner" }, status, restore: {} },
   { type: "welcome", id: "2", replyTo: "a", developer: { name: "Adrian", role: "developer" }, token: "t", status, restore: { batch: null } },
   { type: "welcome", id: "3", replyTo: "a", developer: { name: "Adrian", role: "developer" }, status, restore: {}, codebase: "PuyaCraft", app: { version: "0.2.0" } },
