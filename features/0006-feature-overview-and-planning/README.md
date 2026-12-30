@@ -22,13 +22,18 @@ The host side of Progress and Planning: the feature overview the lead keeps, the
 ## Decisions
 | # | Decision | Why |
 |---|---|---|
+| 1 | **The lead writes the overview with a tool per feature, plus one for the plan order:** `set_feature(key, level, parent, group, name, status, description, milestones [{text, done}], docs)` updates one feature (checked by the host); `set_plan_order(keys)` gives the order, including plan items not started yet. A refresh touches only the features that changed. Dropped: one whole overview per call (rewrites everything, uses more of the subscription) | Recommended and chosen (2026-12-30) |
+| 2 | **Questions count by a feature's documents;** a product feature's header adds its project features' questions; questions on "general" go to a General box. Dropped: only the feature's own documents | Recommended and chosen (2026-12-30) |
+| 3 | **Applying a proposal goes through the lead,** which reads the current docs first; if the change no longer fits (the docs changed meanwhile), it explains in the thread and proposes again. Dropped: the host refusing proposals made on an older commit | Recommended and chosen (2026-12-30) |
+| 4 | **Each planning message reaches the lead with the thread's recent history** and its open proposals, so the lead needs no memory of earlier talks and a fresh lead (after compaction or a restart) picks up any thread. Dropped: keeping threads only in the lead's session | Recommended and chosen (2026-12-30) |
+| 5 | **A proposal holds a title, why, and its changes with before → after** (e.g. "Plan order: … → …", "mod 0008 scope: food only → food and sleep", "New plan item: Languages"), a few lines each, written by the lead; once applied, the real document diff is attached. Dropped: prose only | Recommended and chosen (2026-12-30) |
+| 6 | **Reject takes an optional reason,** which goes to the lead in the thread so it can answer or propose something else. Dropped: rejecting without a reason | Recommended and chosen (2026-12-30) |
+| 7 | **A planning message is first in line for the lead's next turn;** turns aren't interrupted (a half-done doc edit would be risky); the thread shows "The lead is working on …; it answers next." Dropped: interrupting the lead's turn | Recommended and chosen (2026-12-30) |
+| 8 | **The plan history has applied proposals and reorders, plus other commits that change the plan** (e.g. made while discussing a feature): when, why (the proposal or the commit message), the commit(s) and the documents' diff. Dropped: only what was applied in Planning | Recommended and chosen (2026-12-30) |
 
 ## Open questions
-- The overview's data shape (features, levels, milestones, plan order) and how the lead writes it (tools).
-- How a feature is matched to its questions (topics are document paths).
-- Threads, messages and proposals in the store; the proposal's before/after; what Apply does when the docs changed meanwhile.
-- How the plan history and diffs are made (commits and `git diff`).
-- How the lead is woken for planning messages and refreshes, and how its context is kept in check.
+- Which commits count as "changing the plan" (the plan document's path from the overview).
+- How a refresh is triggered after a pull (which features changed).
 - Protocol messages and versioning.
 
 ## Database
