@@ -110,3 +110,5 @@ Puya confirmed it and marked the feature Done (2026-12-29).
 | [5cbfc16](https://github.com/PuyaYavari/huddle_host/commit/5cbfc16b56c22af5b2547f2d40ce070270f547d3) | 2026-12-29 | – | Done: Adrian's live try from his own PC |
 | [7209ebc](https://github.com/PuyaYavari/huddle_host/commit/7209ebccbcffe0a6225467fba34c51901fb9c960) | 2026-12-29 | – | Decision 9: the developer picks the folder of their copy |
 | client [035c42e](https://github.com/PuyaYavari/huddle_client/commit/035c42e0dd3fcc61c028467c72921ee0ee87725c) | 2026-12-29 | – | Client side of decision 9 |
+| [a3535ed](https://github.com/PuyaYavari/huddle_host/commit/a3535ed139efe43cb02265f58196bc38a47500a4) | 2026-12-30 | – | Decisions 10-11: the host's own computer uses the codebase (protocol 1.7), its commands wait for the build queue |
+| client [6dcde92](https://github.com/PuyaYavari/huddle_client/commit/6dcde926a44fe00053ea1ce49fc66eb1f27d096c) | 2026-12-30 | – | Client side of decisions 10-11 (0.2.3) |
