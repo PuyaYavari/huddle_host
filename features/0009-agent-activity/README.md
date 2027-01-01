@@ -40,3 +40,4 @@ None left.
 |---|---|---|---|
 | [48653cf](https://github.com/PuyaYavari/huddle_host/commit/48653cf2f37ffd6bde20796765b062037edf6259) | 2027-01-01 | | Agent activity: status, plain-words step log, progress notes, usage per run, 7-day retention, built/stopped; protocol 2.2 |
 | [2ff79c6](https://github.com/PuyaYavari/huddle_host/commit/2ff79c6a7bb9be6b60ee2f71075759d0bf1d60e5) | 2027-01-01 | | Job list carries the end of each finished job's output |
+| [3f124c8](https://github.com/PuyaYavari/huddle_host/commit/3f124c8b6a9cbf3c4968ec85176b041686edf0f5) | 2027-01-01 | | No 'stopped' notification for failing builds alone |
