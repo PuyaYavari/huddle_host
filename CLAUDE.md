@@ -23,6 +23,6 @@ npm workspaces:
 ## Commands
 - `npm install`, then `npm run build` (tsc for both packages) and `npm test` (build + Vitest).
 - `node server/dist/cli.js start --codebase <dir>`: start a host (`--port`, `--data`, `--local-only`, `--tailscale-ip`, `--lead` for the Claude lead and builder, or `--lead-console`). Host-only settings for `--lead` go in `<data>/host.json`: `billing` (`subscription`, the default, uses the machine's claude.ai login; `apiKey` uses `ANTHROPIC_API_KEY`), `model`, `leadContextLimit`. The hand-on timer and the routing age limit come from `handOnMinutes` (default 60) and `ageLimitMinutes` (default 15) in the codebase's `huddle.json`.
-- `node server/dist/cli.js publish-app --codebase <dir> [--from <folder>]`: publish the desktop app built with `npm run dist` in `../client` (default `--from`: `../client/release`); running hosts announce it to connected apps; the download page is `http://<host>:7420/download`.
+- `node server/dist/cli.js publish-app --codebase <dir> [--from <folder>]`: publish the desktop app built with `npm run dist` in `../client` (default `--from`: `../client/release`); running hosts announce it to connected apps; the download page is `http://<host>:7420/download`. Behind a hub, publish with `huddle-hub publish-app` instead (the hub serves the app).
 - `node server/dist/cli.js invite --codebase <dir> --name <you> --role owner`: the first owner's invite code (later invites come from the owner's client).
 - `node server/dist/cli.js developers --codebase <dir>`.
