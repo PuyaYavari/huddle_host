@@ -19,13 +19,18 @@ The host side of phones: it knows whether each person is on a phone or a PC, hol
 ## Decisions
 | # | Decision | Why |
 |---|---|---|
+| 1 | **`needsPc: "<reason>"` on `ask`**: an optional short reason shown to the person (e.g. "run the game and check the pottery wheel"). The lead's instructions say to use it only when answering needs the codebase, the game or a build on the person's machine; reading docs or deciding doesn't. Dropped: a yes/no flag | Recommended and chosen (2027-01-01); the "Waiting for your PC" list can say why |
+| 2 | **PC work always waits; no override.** `client_command` (and a build to try) for someone on the phone returns "held until <name> is on a PC" at once; the lead carries on and gets an event when it runs. Dropped: the lead picking another person on a PC | Recommended and chosen (2027-01-01); simple and predictable |
+| 3 | **The lead hears each switch as a low-priority event** ("Adrian is on the phone (PC work for him waits)", "Adrian is back on his PC: 2 things waited"), and the online list shows each person's device. Low priority, so a switch doesn't start a turn by itself. Dropped: only the online list | Recommended and chosen (2027-01-01) |
+| 4 | **Held work stays in its own rows with a held state**: commands get `waiting_for_pc`; questions keep `needs_pc` and are left out of batches for a phone. When the person's PC connects, held commands are sent and their batch includes the `needsPc` questions. A restart keeps them. Dropped: a separate held-work table | Recommended and chosen (2027-01-01) |
+| 5 | **For notifications the host reports events to the hub over IPC** (a batch ready for someone, PC work waiting for someone, an approval waiting, a Planning reply or proposal); the hub decides who gets a push | Follows hub 0002 decision 7 |
+| 6 | **A `waitingForPc` list in the status the host already sends**: each item has its kind (command, build, question), title, reason and since. The phone shows it as "Waiting for your PC"; the PC app shows the banner from it when it takes over. Protocol 2.1 adds it as an optional field, so 0.4 apps ignore it. Dropped: separate messages per item | Recommended and chosen (2027-01-01) |
 
 ## Open questions
-- The `ask` tool change (`needsPc`, reason) and how the lead is taught when to use it.
-- The lead's events for phone/PC switches, and whether the lead may override (e.g. send a command anyway).
-- The store: how held work is kept and released.
-- The messages for the "Waiting for your PC" list and the banner.
-- What the hub needs from the host for notifications (new batch ready, needs your PC).
+None.
+
+## Database
+Migration: questions get `needs_pc` (the reason, or null); commands get the state `waiting_for_pc`. Nothing else changes; held work survives a restart (decision 4).
 
 ## Commits
 | Commit | Date | Release | What |
