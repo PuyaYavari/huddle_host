@@ -44,3 +44,4 @@ Behind a hub, developer rows are keyed by the hub's person id (hub 0001 decision
 |---|---|---|---|
 | [deb590d](https://github.com/PuyaYavari/huddle_host/commit/deb590d49305bd75d0571294e6c4a6f43a6f156e) | 2027-01-01 | | Protocol 2.0 with the hub messages, passes, `--hub` process, careful stop, usage and limit reports |
 | [9278ab8](https://github.com/PuyaYavari/huddle_host/commit/9278ab877e59ef63c95bc185d8e311bc1068da38) | 2027-01-01 | | The hub's `event` message for the lead |
+| [c3cc844](https://github.com/PuyaYavari/huddle_host/commit/c3cc844889a60becc808dbdca8023c15db75e6a6) | 2027-01-01 | | The lead owns and commits the root huddle.json |
