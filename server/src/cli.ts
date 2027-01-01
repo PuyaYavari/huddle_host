@@ -218,7 +218,7 @@ switch (command) {
           coordinator?.resume();
           break;
         case "disconnect":
-          host.disconnectHub(m.data.hubId, m.data.reason);
+          host.disconnectHub(m.data.hubId, m.data.reason, m.data.elsewhere);
           break;
         case "stop":
           void stopGracefully("the hub asked");

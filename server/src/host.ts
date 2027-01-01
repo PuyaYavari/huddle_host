@@ -277,9 +277,9 @@ export class Host extends EventEmitter<HostEvents> {
   // ---- behind the hub (host 0007) ---------------------------------------------
 
   /** Closes a person's connection: their access was removed or changed at the hub. */
-  disconnectHub(hubId: number, reason: string): void {
+  disconnectHub(hubId: number, reason: string, elsewhere?: Device): void {
     for (const [developerId, conn] of this.online) {
-      if (this.store.hubIdOf(developerId) === hubId) this.refuse(conn, "revoked", reason);
+      if (this.store.hubIdOf(developerId) === hubId) this.refuse(conn, elsewhere ? "duplicate" : "revoked", reason);
     }
   }
 

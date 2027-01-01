@@ -81,7 +81,13 @@ export const HubToHost = z.discriminatedUnion("type", [
   z.object({ type: z.literal("pause"), reason: z.string().max(500), until: z.number().int() }),
   z.object({ type: z.literal("resume") }),
   /** Close this person's connection (access removed or changed, product 0004 decision 11). */
-  z.object({ type: z.literal("disconnect"), hubId: PersonId, reason: z.string().max(200) }),
+  z.object({
+    type: z.literal("disconnect"),
+    hubId: PersonId,
+    reason: z.string().max(200),
+    /** 2.1: they now use their other device (hub 0002 decision 5): refused as "duplicate", so apps don't reconnect. */
+    elsewhere: z.enum(["pc", "phone"]).optional(),
+  }),
   /** Finish the current work, take no new work, then exit (host 0007 decision 1). */
   z.object({ type: z.literal("stop") }),
   /** Something for the lead, e.g. "commit the huddle.json the owner saved" (product 0004 decision 19). */
@@ -140,6 +146,28 @@ export type ProjectCard = z.infer<typeof ProjectCard>;
 
 export const Grant = z.object({ projectId: ProjectId, role: ProjectRole });
 
+/** 2.1: a person's signed-in devices: one PC and one phone at most (hub 0002 decision 1). */
+export const DeviceKind = z.enum(["pc", "phone"]);
+export const DeviceInfo = z.object({ kind: DeviceKind, name: z.string().max(80).nullable(), lastSeen: z.iso.datetime().nullable(), online: z.boolean() });
+export type DeviceInfo = z.infer<typeof DeviceInfo>;
+
+/** 2.1: whether phones can reach the hub over HTTPS (hub 0002 decision 6). */
+export const PhonesSetup = z.object({
+  /** https://<machine>.<tailnet>.ts.net/ when known. */
+  url: z.string().max(300).nullable(),
+  /** `tailscale serve` forwards HTTPS to the hub. */
+  ready: z.boolean(),
+  /** What to do when not ready, e.g. the command to run. */
+  hint: z.string().max(500).nullable(),
+});
+export type PhonesSetup = z.infer<typeof PhonesSetup>;
+
+/** A Web Push subscription from the phone's browser (hub 0002 decision 4). */
+export const PushSubscription = z.object({
+  endpoint: z.url().max(1000),
+  keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }),
+});
+
 /** The hub owner's view (hub 0001 decision 11). */
 export const HubView = z.object({
   projects: z.array(
@@ -166,6 +194,8 @@ export const HubView = z.object({
       device: z.string().max(80).nullable(),
       lastSeen: z.iso.datetime().nullable(),
       online: z.boolean(),
+      /** 2.1: their PC and phone sign-ins. */
+      devices: z.array(DeviceInfo).optional(),
     }),
   ),
   access: z.array(z.object({ personId: PersonId, projectId: ProjectId, role: ProjectRole })),
@@ -173,15 +203,26 @@ export const HubView = z.object({
   usage: z.array(z.object({ projectId: ProjectId, day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), tokensIn: z.number().int(), tokensOut: z.number().int(), cost: z.number() })),
   /** Every lead paused at the usage limit (product 0004 decision 17). */
   paused: z.object({ reason: z.string(), until: z.number().int() }).nullable(),
+  /** 2.1: phones' HTTPS address and whether it's set up. */
+  phones: PhonesSetup.optional(),
 });
 export type HubView = z.infer<typeof HubView>;
 
 const HubHello = z.object({ type: z.literal("hello"), id, version: Version, token: z.string().min(1).max(200), client: ClientInfo });
 const HubJoin = z.object({ type: z.literal("join"), id, version: Version, code: z.string().min(1).max(40), client: ClientInfo });
+/** 2.1: a phone's first sign-in with the code from the person's PC app (hub 0002 decision 2). */
+const HubPair = z.object({ type: z.literal("pair"), id, version: Version, code: z.string().min(1).max(40), client: ClientInfo });
 
 export const HubClientMessage = z.discriminatedUnion("type", [
   HubHello,
   HubJoin,
+  HubPair,
+  /** 2.1: the PC app asks for a pairing code for the person's phone (hub 0002 decision 2). */
+  z.object({ type: z.literal("hub.pair.create"), id }),
+  /** 2.1: the phone's push subscription, or null to stop pushes (hub 0002 decision 4). */
+  z.object({ type: z.literal("hub.push.subscribe"), id, subscription: PushSubscription.nullable() }),
+  /** 2.1: sign out one device: your own phone, or (hub owner) anyone's PC or phone (hub 0002 decision 1). */
+  z.object({ type: z.literal("hub.device.revoke"), id, personId: PersonId.optional(), kind: DeviceKind }),
   /** Open a project: the hub wakes its host and answers hub.ready (hub 0001 decision 8). */
   z.object({ type: z.literal("hub.open"), id, projectId: ProjectId }),
   // The hub owner's requests (hub 0001 decision 11).
@@ -228,11 +269,32 @@ export const HubMessage = z.discriminatedUnion("type", [
     app: z.object({ version: z.string().max(40) }).optional(),
     /** On the hub's own computer: every project's real root folder (product 0004 decision 12). */
     local: z.record(ProjectId, z.string().max(500)).optional(),
+    /** 2.1: the device this connection signed in as. */
+    device: DeviceKind.optional(),
+    /** 2.1: this person's devices. */
+    devices: z.array(DeviceInfo).optional(),
+    /** 2.1: the hub's Web Push public key, for a phone to subscribe. */
+    push: z.object({ publicKey: z.string().max(200) }).optional(),
+    /** 2.1: the phones' HTTPS address and whether it's set up. */
+    phones: PhonesSetup.optional(),
   }),
+  /** 2.1: this person's devices changed (a phone paired, signed out, came online). */
+  z.object({ type: z.literal("hub.devices"), id, devices: z.array(DeviceInfo) }),
+  /** 2.1: a pairing code for a phone, valid 10 minutes, and the address the QR opens. */
+  z.object({ type: z.literal("hub.pair"), id, replyTo, code: z.string().max(40), url: z.string().max(500).nullable(), expiresAt: z.iso.datetime() }),
   /** The person's project cards changed (state, access, badges). */
   z.object({ type: z.literal("hub.projects"), id, projects: z.array(ProjectCard) }),
   /** The project's host is ready: connect to this path on the hub (e.g. /p/puyacraft/ws). */
-  z.object({ type: z.literal("hub.ready"), id, replyTo, projectId: ProjectId, path: z.string().max(200), git: z.string().max(200) }),
+  z.object({
+    type: z.literal("hub.ready"),
+    id,
+    replyTo,
+    projectId: ProjectId,
+    path: z.string().max(200),
+    git: z.string().max(200),
+    /** 2.1: a single-use ticket for 60 s, for browsers that can't send an Authorization header: add `?ticket=` to path. */
+    ticket: z.string().max(100).optional(),
+  }),
   /** The hub owner's view: a reply to hub.state, and pushed to hub owners after every change. */
   z.object({ type: z.literal("hub.view"), id, replyTo: replyTo.optional(), view: HubView }),
   z.object({ type: z.literal("hub.invite"), id, replyTo, code: z.string(), name: Name, expiresAt: z.iso.datetime() }),
@@ -255,6 +317,8 @@ export const HubMessage = z.discriminatedUnion("type", [
     message: z.string().max(500),
     hostVersion: Version,
     update: z.enum(["client", "host"]).optional(),
+    /** 2.1, with "duplicate": the person now uses their other device (hub 0002 decision 5). */
+    elsewhere: DeviceKind.optional(),
   }),
   z.object({ type: z.literal("app.available"), id, version: z.string().max(40) }),
 ]);

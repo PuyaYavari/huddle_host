@@ -43,7 +43,7 @@ None.
 - **No push for a `needsPc` question** kept for someone on the phone; pushes for PC work come from held commands. Their "Waiting for your PC" list shows the questions.
 
 ## Database
-Migration: questions get `needs_pc` (the reason, or null); commands get the state `waiting_for_pc`. Nothing else changes; held work survives a restart (decision 4).
+Migration: questions get `needs_pc` (the reason, or null); commands get the flag `waiting_for_pc` (see the differences above). Nothing else changes; held work survives a restart (decision 4).
 
 ## Commits
 | Commit | Date | Release | What |
