@@ -389,6 +389,15 @@ describe("age limit (decision 15)", () => {
 });
 
 describe("questions for one developer (host 0002 decision 16)", () => {
+  it("refuses a question addressed only in its text, so it doesn't go to someone else", () => {
+    expect(() => ask("For Bob: did the siege test pass?")).toThrow(/set `for` to "Bob"/);
+    expect(() => ask("for bob, when can you run it?")).toThrow(/set `for` to "Bob"/);
+    expect(() => ask("@Bob did it pass?")).toThrow(/set `for` to "Bob"/);
+    // Not a name: a word that only starts like one, or a name later in the text.
+    expect(ask("For Bobsleds, which texture?")).toBeGreaterThan(0);
+    expect(ask("Should Bob's fix ship first?")).toBeGreaterThan(0);
+    expect(ask("For Bob: did it pass?", { for: "Bob" })).toBeGreaterThan(0);
+  });
   it("goes only to them, waits while they're away, and only the owner hands it on", () => {
     expect(() => ask("For nobody", { for: "Zed" })).toThrow("no developer named Zed");
     const q = ask("Did the siege test pass?", { for: "Bob" });

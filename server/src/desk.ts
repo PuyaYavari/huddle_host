@@ -149,6 +149,11 @@ export class Desk extends EventEmitter<DeskEvents> {
     const deps = [...new Set(spec.dependsOn ?? [])];
     const forDev = spec.for?.trim() ? this.store.developerByName(spec.for.trim()) : null;
     if (spec.for?.trim() && (!forDev || forDev.revoked)) throw new DeskError("not_found", `no developer named ${spec.for}`);
+    // "For Bob: ..." in the text without `for` would go to anyone; make the asker address it instead.
+    if (!forDev) {
+      const named = this.store.developers().find((d) => !d.revoked && new RegExp(`^(for|to|@)\\s*${d.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").test(text));
+      if (named) throw new DeskError("bad_message", `the question starts with "${text.slice(0, named.name.length + 4)}" but isn't addressed: set \`for\` to "${named.name}" so only they get it, and leave the name out of the text`);
+    }
     const id = this.store.transaction(() => {
       for (const d of deps) {
         if (!this.db.prepare("SELECT 1 FROM questions WHERE id = ?").get(d)) throw new DeskError("not_found", `no question ${d} to depend on`);
