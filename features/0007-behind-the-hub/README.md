@@ -19,15 +19,14 @@ The host running as one project's process under the hub: started and stopped by 
 ## Decisions
 | # | Decision | Why |
 |---|---|---|
+| – | Shared with hub 0001 (kept there): decision 1 the IPC control channel, 2 the pass as a signed header, 4 developer rows keyed by the hub's person id | 2027-01-01 |
+| 1 | **Stopping never loses work.** When the hub says stop (idle or by hand), the host tells its connected clients ("PuyaCraft is stopping once the current work is done"), takes no new work (new lead events and build jobs wait in the store for the next start), lets the lead finish its turn and the builder its job, then exits. No time limit; the hub shows "stopping: waiting for the lead/builder". Idle stops only begin when nothing runs anyway. Dropped: stopping at once; cutting work after 2 minutes | Puya (2027-01-01): "waits for the lead and builder to finish their job and then stops. This makes sure no work is lost" |
 
 ## Open questions
-- How the host receives the pass (a header on the forwarded WebSocket, a first message).
-- The control channel with the hub (a local WebSocket or stdin/stdout of the child process).
-- How a person's hub id maps to the host's existing developer records (answers, questions kept for them).
-- Shutting down cleanly when the hub says stop in the middle of a lead turn or a build.
+None.
 
 ## Database
-Behind a hub, people are identified by the hub's id; the existing developers and tokens tables stay for running alone. Details to be decided.
+Behind a hub, developer rows are keyed by the hub's person id (hub 0001 decision 4): a new migration adds a `hub_id` to developers (unique, null when running alone); a pass for an unknown id adds a row. Tokens and invites stay for running alone. Adopting sets Puya's and Adrian's `hub_id`.
 
 ## Commits
 | Commit | Date | Release | What |
