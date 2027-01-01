@@ -12,5 +12,6 @@ One folder per feature, numbered in the order the features were started, like a 
 | 0006 | [Feature overview and planning](0006-feature-overview-and-planning/README.md) | Done | 2026-12-30 | The lead’s feature overview, question counts per feature, planning threads and proposals. |
 | 0007 | [Behind the hub](0007-behind-the-hub/README.md) | Done | 2027-01-01 | Runs as one project's process under the hub, trusts its pass, reports state and usage. |
 | 0008 | [PC-only work](0008-pc-only-work/README.md) | Done | 2027-01-01 | Knows who is on a phone, holds work that needs a PC, tells the lead. |
+| 0009 | [Agent activity](0009-agent-activity/README.md) | In progress | 2027-01-01 | What the lead and builder are doing: status, a plain-words log, progress notes, usage per run. |
 
 Product-wide decisions: `../../CLAUDE.md`. Product features: `../../features/`.
