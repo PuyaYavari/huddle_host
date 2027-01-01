@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import type { Role } from "./agent.js";
-import { isDocPath } from "./ownership.js";
+import { isLeadPath } from "./ownership.js";
 
 export function git(cwd: string, args: string[], timeoutMs = 120_000): Promise<{ code: number; out: string }> {
   return new Promise((done) => {
@@ -51,7 +51,8 @@ export async function commitOwn(req: CommitRequest): Promise<string> {
   const rel = relative(req.codebase, repo);
   if (rel.startsWith("..")) throw new Error(`${req.repo} is outside the codebase`);
   if (!existsSync(join(repo, ".git"))) throw new Error(`${req.repo || "."} isn't a git repository`);
-  const mine = (await changes(repo)).filter((c) => c.submodule || (req.role === "lead" ? isDocPath(c.path) : !isDocPath(c.path)));
+  const lead = (path: string) => isLeadPath(rel ? `${rel}/${path}` : path);
+  const mine = (await changes(repo)).filter((c) => c.submodule || (req.role === "lead" ? lead(c.path) : !lead(c.path)));
   const others = (await changes(repo)).length - mine.length;
   if (mine.length === 0) return `nothing of yours to commit in ${req.repo || "."}${others ? ` (${others} changed file(s) belong to the ${req.role === "lead" ? "builder" : "lead"})` : ""}`;
   const add = await git(repo, ["add", "-A", "--", ...mine.map((c) => c.path)]);

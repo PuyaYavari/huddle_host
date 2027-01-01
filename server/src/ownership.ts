@@ -9,6 +9,15 @@ export function isDocPath(path: string): boolean {
   return /\.(md|mdx|markdown)$/i.test(path);
 }
 
+/**
+ * The lead's files: the docs, plus huddle.json at the codebase root (Huddle's settings for the
+ * codebase, which the lead reviews and commits when the hub owner saves it: product 0004 decision 19).
+ * `rel` is the path inside the codebase.
+ */
+export function isLeadPath(rel: string): boolean {
+  return isDocPath(rel) || rel.replace(/\\/g, "/").replace(/^\.\//, "") === "huddle.json";
+}
+
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 const GIT_WRITES = /\bgit\s+(?:-C\s+\S+\s+)?(commit|push|reset\s+--hard|rebase|merge|clean|filter-branch|update-ref|tag)\b/;
 
@@ -20,8 +29,8 @@ export function guard(role: Role, codebase: string, toolName: string, input: Rec
     const abs = resolve(codebase, raw);
     const rel = relative(codebase, abs);
     if (rel.startsWith("..") || isAbsolute(rel)) return `${raw} is outside the codebase; work only in ${codebase}`;
-    const doc = isDocPath(abs);
-    if (role === "lead" && !doc) return `the builder owns the code (${rel}); the lead only edits docs. Tell the builder through answer_builder or start_builder.`;
+    const doc = isLeadPath(rel);
+    if (role === "lead" && !doc) return `the builder owns the code (${rel}); the lead only edits docs and huddle.json. Tell the builder through answer_builder or start_builder.`;
     if (role === "builder" && doc) return `the lead owns the docs (${rel}); send what changed with report_progress and the lead writes it.`;
     return null;
   }

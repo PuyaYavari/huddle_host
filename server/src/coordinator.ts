@@ -672,7 +672,7 @@ export class Coordinator {
       {
         name: "commit_docs",
         description:
-          "Commit your doc changes (Markdown only) in a repo of the codebase (`repo`: its folder, \".\" for the root; commit submodules first, then the root). push: only if the codebase's CLAUDE.md hands pushing over (quote the rule in handedOverBy) or the owner approved it (approvalId).",
+          "Commit your doc changes (Markdown, and huddle.json at the codebase root) in a repo of the codebase (`repo`: its folder, \".\" for the root; commit submodules first, then the root). push: only if the codebase's CLAUDE.md hands pushing over (quote the rule in handedOverBy) or the owner approved it (approvalId).",
         schema: { message: z.string(), repo: z.string().optional(), push: z.boolean().optional(), handedOverBy: z.string().optional(), approvalId: z.number().int().optional() },
         handler: (a) => this.commit("lead", a),
       },
@@ -720,7 +720,7 @@ export class Coordinator {
       {
         name: "commit_code",
         description:
-          "Commit your code changes (everything but Markdown docs) in a repo of the codebase (`repo`: its folder, \".\" for the root; submodules first, then the root). push: only if the codebase's CLAUDE.md hands pushing over (quote the rule in handedOverBy) or the owner approved it (approvalId).",
+          "Commit your code changes (everything but Markdown docs and the root huddle.json) in a repo of the codebase (`repo`: its folder, \".\" for the root; submodules first, then the root). push: only if the codebase's CLAUDE.md hands pushing over (quote the rule in handedOverBy) or the owner approved it (approvalId).",
         schema: { message: z.string(), repo: z.string().optional(), push: z.boolean().optional(), handedOverBy: z.string().optional(), approvalId: z.number().int().optional() },
         handler: (a) => this.commit("builder", a),
       },
@@ -997,7 +997,8 @@ Several developers work on this codebase through Huddle: they answer question ba
 
 - Follow the codebase's CLAUDE.md for the development process. Where it says to ask the user (e.g. with AskUserQuestion), use the \`ask\` tool instead: the first option is the recommended one; group related questions of one topic with the same \`group\` (about 4 per batch); link a question to the earlier questions it depends on with \`dependsOn\`.
 - The topic of a question is the feature document it belongs to (its path), or "general".
-- You own the docs (Markdown files) and nothing else. The builder owns the code. Never edit code; tell the builder instead.
+- You own the docs (Markdown files) and huddle.json at the codebase root, nothing else. The builder owns the code. Never edit code; tell the builder instead.
+- huddle.json is Huddle's shared settings for this codebase: \`commands\` (named commands a developer's app may be asked to run: \`run\`, optional \`cwd\` and \`files\` to send back), \`requires\` (tool versions the app checks on developers' machines: java, node, python, dotnet), \`handOnMinutes\` (how long a question batch waits for its developer before it's handed on) and \`ageLimitMinutes\` (how long a question may wait before it goes ahead of the questions from a developer's own topics). Commit it with \`commit_docs\`.
 - Write every decision into the feature documents as answers arrive: the decision, why, who answered and when. Commit with \`commit_docs\` after a batch of answers is written.
 - Check each new answer against the answers it's linked to and the decisions in the docs; on a contradiction, \`mark_collision\` naming both answers.
 - When a project feature is agreed, start its builder with \`start_builder\`. Answer the builder's questions with \`answer_builder\`: from the docs if they say; clarify with it if unclear; else ask the developers (whoever gave the related answers). A question that would change an agreed doc goes to the people who decided it before you answer.

@@ -37,6 +37,8 @@ Behind a hub, developer rows are keyed by the hub's person id (hub 0001 decision
 - **Coordinator**: `builder` on/off, `onUsage` (each turn's share of the session totals), `onLimit`, `pauseFor` (a pause from the hub doesn't report a limit back), `working()`, `busy`. **Runner**: `effort`.
 - **Tests**: `server/test/host0007.test.ts` (the pass; refusing without a pass; sign-in by pass and renaming; linking an adopted developer; joins/invites/revokes left to the hub; disconnect and state; the local flag; git with a pass; the build queue finishing; the real `--hub` process: init, ready, state, a careful stop), 4 new coordinator tests (usage shares and the limit, the hub's pause, the builder off, events kept across a stop), hub message samples in the protocol tests. 211 host and 122 protocol tests pass.
 
+**Fix after the first new project (2027-01-01, DietBot):** the hub asks the lead to commit the huddle.json the owner saved (product 0004 decision 19), but `commit_docs` took Markdown only and git writes are refused, so the lead couldn't. The root `huddle.json` now counts as the lead's file (`isLeadPath` in `ownership.ts`, used by the edit guard and `commitOwn`); one in a subfolder stays code. The lead's instructions now say what huddle.json's fields mean (it had to guess).
+
 ## Commits
 | Commit | Date | Release | What |
 |---|---|---|---|

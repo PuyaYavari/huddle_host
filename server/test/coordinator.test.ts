@@ -297,6 +297,10 @@ describe("ownership", () => {
     expect(guard("builder", cb, "Edit", { file_path: "src/a.ts" })).toBeNull();
     expect(guard("builder", cb, "Edit", { file_path: "CLAUDE.md" })).toMatch(/lead owns the docs/);
     expect(guard("builder", cb, "Write", { file_path: "D:/elsewhere/x.ts" })).toMatch(/outside the codebase/);
+    // huddle.json at the root is the lead's (product 0004 decision 19); one in a subfolder is code.
+    expect(guard("lead", cb, "Edit", { file_path: "D:/code/huddle.json" })).toBeNull();
+    expect(guard("builder", cb, "Edit", { file_path: "huddle.json" })).toMatch(/lead owns the docs/);
+    expect(guard("lead", cb, "Edit", { file_path: "D:/code/mod/huddle.json" })).toMatch(/builder owns the code/);
   });
   it("sends git writes through the commit tools", () => {
     expect(guard("builder", cb, "Bash", { command: "git commit -m x" })).toMatch(/commit_code/);
@@ -314,10 +318,11 @@ describe("commits", () => {
     g(repo, "config", "user.name", "t");
     mkdirSync(join(repo, "src"));
     writeFileSync(join(repo, "README.md"), "# doc\n");
+    writeFileSync(join(repo, "huddle.json"), "{}\n");
     writeFileSync(join(repo, "src", "a.ts"), "export {};\n");
     const lead = await commitOwn({ role: "lead", codebase: repo, repo: ".", message: "docs", push: false });
-    expect(lead).toMatch(/committed \w{7} in \. \(1 file/);
-    expect(g(repo, "show", "--name-only", "--format=", "HEAD")).toBe("README.md");
+    expect(lead).toMatch(/committed \w{7} in \. \(2 file/);
+    expect(g(repo, "show", "--name-only", "--format=", "HEAD")).toBe("README.md\nhuddle.json");
     expect(g(repo, "status", "--porcelain", "-uall")).toBe("?? src/a.ts");
     const builder = await commitOwn({ role: "builder", codebase: repo, repo: ".", message: "code", push: false });
     expect(builder).toMatch(/1 file/);
