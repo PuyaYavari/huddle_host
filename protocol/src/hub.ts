@@ -286,7 +286,7 @@ export const HubMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("hub.pair"), id, replyTo, code: z.string().max(40), url: z.string().max(500).nullable(), expiresAt: z.iso.datetime() }),
   /** The person's project cards changed (state, access, badges). */
   z.object({ type: z.literal("hub.projects"), id, projects: z.array(ProjectCard) }),
-  /** The project's host is ready: connect to this path on the hub (e.g. /p/puyacraft/ws). */
+  /** The project's host is ready: connect to this path on the hub (e.g. /p/game/ws). */
   z.object({
     type: z.literal("hub.ready"),
     id,

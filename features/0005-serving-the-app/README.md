@@ -1,6 +1,6 @@
 # Serving the app (host)
 
-**Status:** Done (2026-12-30, confirmed by Puya; agreed 2026-12-29) · discussed together with client 0004 Desktop app; the shared decisions are kept there · **Project:** host (`host/`)
+**Status:** Done (2026-12-30, confirmed by the owner; agreed 2026-12-29) · discussed together with client 0004 Desktop app; the shared decisions are kept there · **Project:** host (`host/`)
 **Related:** client 0004 Desktop app
 **Product feature:** [0002 Graphical UI](../../../features/0002-graphical-ui/README.md)
 
@@ -24,7 +24,7 @@ The shared decisions are kept in [client 0004](../../../client/features/0004-des
 | `GET /app/latest.yml`, `GET /app/<installer>` | electron-builder's update files; need the token (Bearer), except the installer linked from `/download` |
 | `welcome` | gains `codebase` (its name, for the default folder) and `app` (`version`, the newest published, absent if none) |
 | `app.available` (host → clients) | after `publish-app`: the new version |
-| `messages.history` / `messages` | the developer asks for their own conversation (messages to the lead, replies, clarifications with answers); the host answers from its store |
+| `messages.history` / `messages` | The developer asks for their own conversation (messages to the lead, replies, clarifications with answers); the host answers from its store |
 | `huddle-host publish-app [--from <client release folder>]` | copies the newest installer and `latest.yml` into `<data>/app`, keeps the last 3, notifies connected apps |
 | `huddle.json` `requires` | read with the shared settings; passed on to clients with each command (the client also reads its copy) |
 

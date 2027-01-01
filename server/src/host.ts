@@ -326,7 +326,7 @@ export class Host extends EventEmitter<HostEvents> {
     }
   }
 
-  /** The codebase's folder name, e.g. "PuyaCraft" (the default folder of a developer's copy). */
+  /** The codebase's folder name, e.g. "Game" (the default folder of a developer's copy). */
   get codebaseName(): string {
     return this.codebase ? basename(this.codebase) : "Huddle";
   }

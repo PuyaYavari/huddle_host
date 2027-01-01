@@ -95,7 +95,7 @@ afterEach(async () => {
 
 describe("git over HTTP (decision 1)", () => {
   it("clones with a token, fetches an exact commit and the submodule, refuses push", async () => {
-    const { token } = await joinAs("Adrian");
+    const { token } = await joinAs("Bob");
     const auth = ["-c", `http.extraHeader=Authorization: Bearer ${token}`];
     const clone = join(base, "clone");
     await gaOk(base, ...auth, "clone", "-q", `${httpBase}/git/root`, clone);
@@ -125,26 +125,26 @@ describe("git over HTTP (decision 1)", () => {
   });
 
   it("refuses a missing, wrong or revoked token, and paths outside the codebase", async () => {
-    const { token } = await joinAs("Adrian");
+    const { token } = await joinAs("Bob");
     expect((await fetch(`${httpBase}/git/root/info/refs?service=git-upload-pack`)).status).toBe(401);
     expect((await fetch(`${httpBase}/git/root/info/refs?service=git-upload-pack`, { headers: { authorization: "Bearer nope" } })).status).toBe(401);
     const ok = await fetch(`${httpBase}/git/root/info/refs?service=git-upload-pack`, { headers: { authorization: `Bearer ${token}` } });
     expect(ok.status).toBe(200);
     expect(await ok.text()).toContain("# service=git-upload-pack");
     expect((await fetch(`${httpBase}/git/root/..%2F..%2Fx/info/refs?service=git-upload-pack`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(404);
-    store.revoke("Adrian", new Date());
+    store.revoke("Bob", new Date());
     expect((await fetch(`${httpBase}/git/root/info/refs?service=git-upload-pack`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(401);
   });
 });
 
 describe("commands (decisions 3, 5, 6)", () => {
   it("sends a named command with the host's commit; decision, output, report, file and result come back", async () => {
-    const { c } = await joinAs("Adrian");
+    const { c } = await joinAs("Bob");
     const outcomes: CommandOutcome[] = [];
     const reports: string[] = [];
     commands.on("outcome", (o) => outcomes.push(o));
     commands.on("report", (r) => reports.push(r.text));
-    const id = await commands.send({ developer: "Adrian", command: "hello", why: "see it work", askedBy: "lead" });
+    const id = await commands.send({ developer: "Bob", command: "hello", why: "see it work", askedBy: "lead" });
     const cmd = await c.next("command");
     expect(cmd).toMatchObject({ commandId: id, name: "hello", run: "node -e \"console.log('hi')\"", files: ["out.txt"], why: "see it work" });
     expect(cmd.commit).toBe(g(codebase, "rev-parse", "HEAD"));
@@ -161,11 +161,11 @@ describe("commands (decisions 3, 5, 6)", () => {
   });
 
   it("a one-off command; a decline; another developer can't answer it; offline developers can't be sent one", async () => {
-    const { c } = await joinAs("Adrian");
+    const { c } = await joinAs("Bob");
     const { c: eve } = await joinAs("Eve");
     const outcomes: CommandOutcome[] = [];
     commands.on("outcome", (o) => outcomes.push(o));
-    const id = await commands.send({ developer: "Adrian", command: "npm test", why: "x", askedBy: "builder", builderRequest: 7 });
+    const id = await commands.send({ developer: "Bob", command: "npm test", why: "x", askedBy: "builder", builderRequest: 7 });
     const cmd = await c.next("command");
     expect(cmd.name).toBeUndefined();
     const err = await eve.request({ type: "command.decision", commandId: id, decision: "once" }, "error");
@@ -177,8 +177,8 @@ describe("commands (decisions 3, 5, 6)", () => {
   });
 
   it("cancel goes to the client", async () => {
-    const { c } = await joinAs("Adrian");
-    const id = await commands.send({ developer: "Adrian", command: "slow", why: "x", askedBy: "lead" });
+    const { c } = await joinAs("Bob");
+    const id = await commands.send({ developer: "Bob", command: "slow", why: "x", askedBy: "lead" });
     await c.next("command");
     await c.request({ type: "command.decision", commandId: id, decision: "always" }, "ok");
     commands.cancel(id);
@@ -192,7 +192,7 @@ describe("the build queue (decision 7)", () => {
     const b = jobs.queue("lead", "node -e \"console.log('B'); process.exit(3)\"");
     const c = jobs.queue("lead", "node -e \"console.log('C')\"");
     expect(b.position).toBe(1);
-    const { c: owner } = await joinAs("Puya", "owner");
+    const { c: owner } = await joinAs("Alice", "owner");
     const list = await owner.request({ type: "jobs.list" }, "jobs");
     expect(list.jobs.map((j) => j.state)).toEqual(["running", "waiting", "waiting"]);
     await owner.request({ type: "job.cancel", jobId: c.jobId }, "ok");
@@ -202,14 +202,14 @@ describe("the build queue (decision 7)", () => {
     expect(ra).toMatchObject({ state: "done", exitCode: 0, tail: "A" });
     expect(rb).toMatchObject({ state: "done", exitCode: 3, tail: "B" });
     expect(rc.state).toBe("cancelled");
-    const { c: dev } = await joinAs("Adrian");
+    const { c: dev } = await joinAs("Bob");
     expect((await dev.request({ type: "jobs.list" }, "error")).code).toBe("not_allowed");
   });
 
   it("cancels a running job and uses named commands", async () => {
     const slow = jobs.queue("builder", "slow");
     await new Promise((r) => setTimeout(r, 300));
-    jobs.cancel(slow.jobId, "Puya");
+    jobs.cancel(slow.jobId, "Alice");
     expect((await slow.done).state).toBe("cancelled");
     expect((await jobs.queue("builder", "hello").done).tail).toBe("hi");
   });
@@ -224,7 +224,7 @@ describe("the build queue (decision 7)", () => {
 
 describe("the host's own computer (decisions 10, 11)", () => {
   it("tells an app on this machine to use the codebase itself", async () => {
-    const { code } = store.createInvite({ name: "Puya", role: "owner" }, new Date());
+    const { code } = store.createInvite({ name: "Alice", role: "owner" }, new Date());
     const c = await TestClient.connect(url);
     clients.push(c);
     c.join(code);
@@ -234,11 +234,11 @@ describe("the host's own computer (decisions 10, 11)", () => {
 
   it("a command for this machine waits for a running build, and builds wait for the command", async () => {
     const local = commands;
-    const { c } = await joinAs("Puya", "owner");
+    const { c } = await joinAs("Alice", "owner");
     const outcomes: CommandOutcome[] = [];
     local.on("outcome", (o) => outcomes.push(o));
     const build = jobs.queue("builder", 'node -e "setTimeout(()=>{},400)"');
-    const id = await local.send({ developer: "Puya", command: "hello", why: "try it", askedBy: "lead" });
+    const id = await local.send({ developer: "Alice", command: "hello", why: "try it", askedBy: "lead" });
     // Not sent while the build runs.
     const arriving = c.next("command");
     const early = await Promise.race([arriving.then(() => "sent"), new Promise((r) => setTimeout(() => r("waiting"), 200))]);
@@ -259,11 +259,11 @@ describe("the host's own computer (decisions 10, 11)", () => {
 
   it("a command cancelled while it waits is never sent", async () => {
     const local = commands;
-    await joinAs("Puya", "owner");
+    await joinAs("Alice", "owner");
     const outcomes: CommandOutcome[] = [];
     local.on("outcome", (o) => outcomes.push(o));
     const build = jobs.queue("builder", 'node -e "setTimeout(()=>{},300)"');
-    const id = await local.send({ developer: "Puya", command: "hello", why: "x", askedBy: "lead" });
+    const id = await local.send({ developer: "Alice", command: "hello", why: "x", askedBy: "lead" });
     local.cancel(id);
     await build.done;
     await new Promise((r) => setTimeout(r, 50));
@@ -276,13 +276,13 @@ describe("recommended changes (host 0003 decision 6)", () => {
   const diff = "diff --git a/mod/Sub.java b/mod/Sub.java\n--- a/mod/Sub.java\n+++ b/mod/Sub.java\n@@ -1 +1 @@\n-class Sub {}\n+class Sub { int x; }\n";
 
   it("receives a diff and tells the sender the outcome, now or when they're back", async () => {
-    const { c, token } = await joinAs("Adrian");
+    const { c, token } = await joinAs("Bob");
     const got: number[] = [];
     recs.on("received", (r) => got.push(r.id));
     const ok = await c.request({ type: "recommendation", base: "a".repeat(40), diff, note: "a field" }, "ok");
     expect(ok.ref).toBe(1);
     expect(got).toEqual([1]);
-    expect(recs.info(1)).toMatchObject({ developer: "Adrian", files: ["mod/Sub.java"], state: "received" });
+    expect(recs.info(1)).toMatchObject({ developer: "Bob", files: ["mod/Sub.java"], state: "received" });
     expect(readFileSync(recs.diffFile(1), "utf8")).toBe(diff);
     recs.decide(1, true, "good idea", "b".repeat(40));
     expect(await c.next("recommendation.outcome")).toMatchObject({ recommendationId: 1, accepted: true, commit: "b".repeat(40) });
@@ -300,7 +300,7 @@ describe("recommended changes (host 0003 decision 6)", () => {
   });
 
   it("refuses binary files", async () => {
-    const { c } = await joinAs("Adrian");
+    const { c } = await joinAs("Bob");
     const err = await c.request({ type: "recommendation", base: "a".repeat(40), diff: "diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n", note: "pic" }, "error");
     expect(err.message).toMatch(/only text files/);
   });

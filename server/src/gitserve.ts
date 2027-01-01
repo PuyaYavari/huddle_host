@@ -1,7 +1,7 @@
 // The host's clone, served read-only to clients over git's smart HTTP protocol (host 0004
 // decision 1): the same port as the WebSocket, fetch only, the client's token as login.
 // URLs: /git/root/info/refs and /git/root/git-upload-pack for the codebase itself, and
-// /git/root/<path> for a repository inside it (a submodule such as PuyaCraft's mod/).
+// /git/root/<path> for a repository inside it (a submodule such as a game's mod/).
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";

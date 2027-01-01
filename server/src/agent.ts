@@ -122,7 +122,7 @@ export class SdkAgentRunner implements AgentRunner {
       case "assistant": {
         const u = m.message.usage;
         if (u && !m.parent_tool_use_id) r.contextTokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-        // What each session does, for the owner reading the log (found missing in the PuyaCraft test).
+        // What each session does, for the owner reading the log (found missing when first used on a real project).
         for (const block of m.message.content ?? []) {
           if (block.type === "tool_use") this.opts.log?.(`${role} ${m.parent_tool_use_id ? "(subagent) " : ""}uses ${block.name.replace(/^mcp__huddle__/, "")}: ${summarize(block.input)}`);
         }

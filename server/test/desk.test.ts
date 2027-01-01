@@ -56,8 +56,8 @@ beforeEach(() => {
     (id, message) => sent.push({ to: store.developerById(id)!.name, message: message as Record<string, unknown> }),
     (id) => online.has(id),
   );
-  addDeveloper("Puya", "owner");
-  addDeveloper("Adrian");
+  addDeveloper("Alice", "owner");
+  addDeveloper("Bob");
 });
 
 describe("asking", () => {
@@ -76,52 +76,52 @@ describe("routing", () => {
   it("batches a group of related questions from one topic, up to 4; ungrouped questions go alone", () => {
     const g = [1, 2, 3, 4, 5].map((i) => ask(`G${i}`, { group: "g" }));
     const lone = ask("Lone");
-    const b1 = batchOf("Adrian")!;
+    const b1 = batchOf("Bob")!;
     expect(b1.q).toEqual(g.slice(0, 4));
-    const b2 = batchOf("Puya")!;
+    const b2 = batchOf("Alice")!;
     expect(b2.q).toEqual([g[4]]);
-    answerAll("Puya", b2);
-    expect(batchOf("Puya")!.q).toEqual([lone]);
+    answerAll("Alice", b2);
+    expect(batchOf("Alice")!.q).toEqual([lone]);
   });
 
   it("asking again returns the same open batch, and nothing when the queue is empty", () => {
     const q = ask("Q");
-    expect(batchOf("Adrian")!.q).toEqual([q]);
-    expect(batchOf("Adrian")!.q).toEqual([q]);
-    expect(batchOf("Puya")).toBeNull();
+    expect(batchOf("Bob")!.q).toEqual([q]);
+    expect(batchOf("Bob")!.q).toEqual([q]);
+    expect(batchOf("Alice")).toBeNull();
   });
 
   it("prefers topics the person works on (claimer or earlier answer), then the oldest", () => {
-    feature("features/a.md", "In progress (Adrian)");
+    feature("features/a.md", "In progress (Bob)");
     feature("features/b.md", "Agreed");
     const old = ask("Old general");
     advance(MIN);
-    const mine = ask("On Adrian's feature", { topic: "features/a.md" });
-    expect(batchOf("Adrian")!.q).toEqual([mine]);
-    expect(batchOf("Puya")!.q).toEqual([old]);
+    const mine = ask("On Bob's feature", { topic: "features/a.md" });
+    expect(batchOf("Bob")!.q).toEqual([mine]);
+    expect(batchOf("Alice")!.q).toEqual([old]);
 
-    answerAll("Puya", batchOf("Puya")!);
+    answerAll("Alice", batchOf("Alice")!);
 
-    // Answering in a topic makes Puya a member of it: its next question beats an older general one.
+    // Answering in a topic makes Alice a member of it: its next question beats an older general one.
     const g = ask("General, older");
     advance(MIN);
     const b1 = ask("B1", { topic: "features/b.md" });
-    expect(batchOf("Puya")!.q).toEqual([g]); // not a member of b yet: oldest first
-    answerAll("Puya", batchOf("Puya")!);
+    expect(batchOf("Alice")!.q).toEqual([g]); // not a member of b yet: oldest first
+    answerAll("Alice", batchOf("Alice")!);
     const g2 = ask("General, older again");
     advance(MIN);
-    expect(batchOf("Puya")!.q).toEqual([b1]);
-    answerAll("Puya", batchOf("Puya")!);
+    expect(batchOf("Alice")!.q).toEqual([b1]);
+    answerAll("Alice", batchOf("Alice")!);
     advance(MIN);
     const b2 = ask("B2", { topic: "features/b.md" });
-    expect(batchOf("Puya")!.q).toEqual([b2]); // member now: b first, though g2 is older
+    expect(batchOf("Alice")!.q).toEqual([b2]); // member now: b first, though g2 is older
     expect(g2).toBeGreaterThan(0);
   });
 
   it("two people asking at once never get the same question", () => {
     ask("Only one");
-    const a = desk.requestBatch(dev.Adrian!.id);
-    const p = desk.requestBatch(dev.Puya!.id);
+    const a = desk.requestBatch(dev.Bob!.id);
+    const p = desk.requestBatch(dev.Alice!.id);
     expect([a, p].filter(Boolean)).toHaveLength(1);
   });
 
@@ -129,9 +129,9 @@ describe("routing", () => {
     sent = [];
     ask("Q1", { group: "x" });
     ask("Q2", { group: "x" });
-    const w = sentTo("Adrian", "waiting").at(-1)!.message;
+    const w = sentTo("Bob", "waiting").at(-1)!.message;
     expect(w).toMatchObject({ count: 2, topics: 1 });
-    expect(desk.waitingFor(dev.Puya!.id)).toEqual({ count: 2, topics: 1 });
+    expect(desk.waitingFor(dev.Alice!.id)).toEqual({ count: 2, topics: 1 });
   });
 });
 
@@ -143,27 +143,27 @@ describe("held questions (decision 8)", () => {
     const reviewed: number[] = [];
     desk.on("review", (q) => reviewed.push(q));
 
-    const b = batchOf("Puya")!;
+    const b = batchOf("Alice")!;
     expect(b.q).toEqual([first]);
-    expect(batchOf("Adrian")).toBeNull(); // held: delivered to nobody
-    answerAll("Puya", b);
+    expect(batchOf("Bob")).toBeNull(); // held: delivered to nobody
+    answerAll("Alice", b);
     expect(reviewed).toEqual([follow]);
     expect(desk.questionInfo(follow).state).toBe("review");
     expect(() => desk.release(first)).toThrow(DeskError);
 
     desk.release(follow, { text: "Which version of the engine you picked?" });
-    expect(batchOf("Adrian")).toBeNull(); // kept for Puya, who gave the answer
-    const pb = batchOf("Puya")!;
+    expect(batchOf("Bob")).toBeNull(); // kept for Alice, who gave the answer
+    const pb = batchOf("Alice")!;
     expect(pb.questions[0]).toMatchObject({ id: follow, text: "Which version of the engine you picked?" });
-    expect(pb.questions[0]!.context!.related[0]).toMatchObject({ questionId: first, by: "Puya", answer: "Yes (Recommended)" });
+    expect(pb.questions[0]!.context!.related[0]).toMatchObject({ questionId: first, by: "Alice", answer: "Yes (Recommended)" });
   });
 
   it("a question whose links are already answered goes straight to whoever answered them", () => {
     const first = ask("First");
-    answerAll("Adrian", batchOf("Adrian")!);
+    answerAll("Bob", batchOf("Bob")!);
     const follow = ask("Follow-up", { dependsOn: [first] });
-    expect(batchOf("Puya")).toBeNull();
-    expect(batchOf("Adrian")!.q).toEqual([follow]);
+    expect(batchOf("Alice")).toBeNull();
+    expect(batchOf("Bob")!.q).toEqual([follow]);
   });
 
   it("the lead can drop a question that became moot", () => {
@@ -178,13 +178,13 @@ describe("held questions (decision 8)", () => {
 describe("answering (decisions 9, 11, 13)", () => {
   it("needs every question handled, valid choices, and refuses a second submit", () => {
     const [a, b] = [ask("A", { group: "g" }), ask("B", { group: "g", multiSelect: true })];
-    const batch = batchOf("Adrian")!;
-    const id = dev.Adrian!.id;
+    const batch = batchOf("Bob")!;
+    const id = dev.Bob!.id;
     expect(() => desk.submit(id, batch.id, [{ kind: "answer", questionId: a, choices: [0] }])).toThrow(`questions ${b} need`);
     expect(() => desk.submit(id, batch.id, [{ kind: "answer", questionId: a, choices: [5] }, { kind: "pass", questionId: b }])).toThrow("no such option");
     expect(() => desk.submit(id, batch.id, [{ kind: "answer", questionId: a, choices: [0, 1] }, { kind: "pass", questionId: b }])).toThrow("takes one option");
     expect(() => desk.submit(id, batch.id, [{ kind: "answer", questionId: a, choices: [] }, { kind: "pass", questionId: b }])).toThrow("needs an option or Other");
-    expect(() => desk.submit(dev.Puya!.id, batch.id, [])).toThrow("isn't yours");
+    expect(() => desk.submit(dev.Alice!.id, batch.id, [])).toThrow("isn't yours");
     desk.submit(id, batch.id, [
       { kind: "answer", questionId: a, choices: [], other: "Neither:\nsomething else" },
       { kind: "answer", questionId: b, choices: [0, 1] },
@@ -196,93 +196,93 @@ describe("answering (decisions 9, 11, 13)", () => {
   it("a skipped question comes back to the same person, after their other questions", () => {
     const s = ask("Skip me");
     const other = ask("Another");
-    const b = batchOf("Adrian")!;
+    const b = batchOf("Bob")!;
     expect(b.q).toEqual([s]);
-    desk.submit(dev.Adrian!.id, b.id, [{ kind: "skip", questionId: s, reason: "need to check the code" }]);
-    expect(batchOf("Puya")!.q).toEqual([other]); // the skipped one is kept for Adrian
-    const back = batchOf("Adrian")!;
+    desk.submit(dev.Bob!.id, b.id, [{ kind: "skip", questionId: s, reason: "need to check the code" }]);
+    expect(batchOf("Alice")!.q).toEqual([other]); // the skipped one is kept for Bob
+    const back = batchOf("Bob")!;
     expect(back.q).toEqual([s]);
     expect(back.questions[0]!.context!.note).toContain("need to check the code");
   });
 
   it("a passed question goes to someone else, with context, and never back to the passer", () => {
     const q = ask("Pass me");
-    const b = batchOf("Adrian")!;
-    desk.submit(dev.Adrian!.id, b.id, [{ kind: "pass", questionId: q, reason: "Puya knows the build" }]);
-    expect(batchOf("Adrian")).toBeNull();
-    const pb = batchOf("Puya")!;
-    expect(pb.questions[0]!.context!.note).toBe("Adrian passed this on: Puya knows the build");
+    const b = batchOf("Bob")!;
+    desk.submit(dev.Bob!.id, b.id, [{ kind: "pass", questionId: q, reason: "Alice knows the build" }]);
+    expect(batchOf("Bob")).toBeNull();
+    const pb = batchOf("Alice")!;
+    expect(pb.questions[0]!.context!.note).toBe("Bob passed this on: Alice knows the build");
   });
 });
 
 describe("hand-on (decision 16) and the paused timer (decision 10)", () => {
   it("hands an unanswered batch on after the timer, with context, and tells the holder", () => {
     const q = ask("Slow one");
-    const b = batchOf("Adrian")!;
+    const b = batchOf("Bob")!;
     advance(59 * MIN);
     desk.sweep();
-    expect(batchOf("Adrian")!.id).toBe(b.id); // not yet
+    expect(batchOf("Bob")!.id).toBe(b.id); // not yet
     advance(2 * MIN);
     desk.sweep();
-    expect(sentTo("Adrian", "batch.withdrawn")[0]!.message).toMatchObject({ batchId: b.id, questionIds: [q] });
-    const pb = batchOf("Puya")!;
-    expect(pb.questions[0]!.context!.note).toBe("Handed on from Adrian: no answer within 60 min");
-    expect(() => desk.submit(dev.Adrian!.id, b.id, [{ kind: "answer", questionId: q, choices: [0] }])).toThrow("isn't yours");
+    expect(sentTo("Bob", "batch.withdrawn")[0]!.message).toMatchObject({ batchId: b.id, questionIds: [q] });
+    const pb = batchOf("Alice")!;
+    expect(pb.questions[0]!.context!.note).toBe("Handed on from Bob: no answer within 60 min");
+    expect(() => desk.submit(dev.Bob!.id, b.id, [{ kind: "answer", questionId: q, choices: [0] }])).toThrow("isn't yours");
   });
 
   it("pauses the timer while a clarification waits for the lead, and delivers the reply in the batch", () => {
     const q = ask("Unclear");
-    const b = batchOf("Adrian")!;
+    const b = batchOf("Bob")!;
     advance(30 * MIN);
-    const cid = desk.clarify(dev.Adrian!.id, b.id, q, "Which module do you mean?");
+    const cid = desk.clarify(dev.Bob!.id, b.id, q, "Which module do you mean?");
     advance(120 * MIN); // the lead is slow
     desk.sweep();
-    expect(sentTo("Adrian", "batch.withdrawn")).toHaveLength(0);
+    expect(sentTo("Bob", "batch.withdrawn")).toHaveLength(0);
     desk.replyClarification(cid, "The networking module.", { text: "Unclear (networking module)" });
-    const update = sentTo("Adrian", "batch.updated")[0]!.message as Extract<HostMessage, { type: "batch.updated" }>;
+    const update = sentTo("Bob", "batch.updated")[0]!.message as Extract<HostMessage, { type: "batch.updated" }>;
     expect(update.question).toMatchObject({ text: "Unclear (networking module)", clarifications: [{ text: "Which module do you mean?", reply: "The networking module." }] });
     advance(29 * MIN);
     desk.sweep();
-    expect(sentTo("Adrian", "batch.withdrawn")).toHaveLength(0);
+    expect(sentTo("Bob", "batch.withdrawn")).toHaveLength(0);
     advance(2 * MIN);
     desk.sweep();
-    expect(sentTo("Adrian", "batch.withdrawn")).toHaveLength(1);
+    expect(sentTo("Bob", "batch.withdrawn")).toHaveLength(1);
   });
 
   it("a question kept for someone who stays away that long goes back to routing", () => {
     const s = ask("Kept");
-    const b = batchOf("Adrian")!;
-    desk.submit(dev.Adrian!.id, b.id, [{ kind: "skip", questionId: s, reason: "later" }]);
-    online.delete(dev.Adrian!.id);
+    const b = batchOf("Bob")!;
+    desk.submit(dev.Bob!.id, b.id, [{ kind: "skip", questionId: s, reason: "later" }]);
+    online.delete(dev.Bob!.id);
     advance(61 * MIN);
     desk.sweep();
-    const pb = batchOf("Puya")!;
-    expect(pb.questions[0]!.context!.note).toBe("Was kept for Adrian, who has been away");
+    const pb = batchOf("Alice")!;
+    expect(pb.questions[0]!.context!.note).toBe("Was kept for Bob, who has been away");
   });
 });
 
 describe("clarification replies after the batch is gone (found in the live try)", () => {
   it("arrive as a notice when the batch was submitted, or on connect when offline", () => {
     const q = ask("Unclear");
-    const b = batchOf("Adrian")!;
-    const c1 = desk.clarify(dev.Adrian!.id, b.id, q, "Will this count?");
-    answerAll("Adrian", b); // submitted before the lead replied
+    const b = batchOf("Bob")!;
+    const c1 = desk.clarify(dev.Bob!.id, b.id, q, "Will this count?");
+    answerAll("Bob", b); // submitted before the lead replied
     desk.replyClarification(c1, "Yes.");
-    expect(sentTo("Adrian", "batch.updated")).toHaveLength(0);
-    expect(sentTo("Adrian", "clarification.reply")[0]!.message).toMatchObject({ questionId: q, text: "Will this count?", reply: "Yes." });
+    expect(sentTo("Bob", "batch.updated")).toHaveLength(0);
+    expect(sentTo("Bob", "clarification.reply")[0]!.message).toMatchObject({ questionId: q, text: "Will this count?", reply: "Yes." });
 
     const q2 = ask("Another");
-    const b2 = batchOf("Adrian")!;
-    const c2 = desk.clarify(dev.Adrian!.id, b2.id, q2, "And this?");
-    online.delete(dev.Adrian!.id);
+    const b2 = batchOf("Bob")!;
+    const c2 = desk.clarify(dev.Bob!.id, b2.id, q2, "And this?");
+    online.delete(dev.Bob!.id);
     desk.replyClarification(c2, "Later.");
-    expect(sentTo("Adrian", "batch.updated")).toHaveLength(0);
-    online.add(dev.Adrian!.id);
-    desk.connected(dev.Adrian!);
+    expect(sentTo("Bob", "batch.updated")).toHaveLength(0);
+    online.add(dev.Bob!.id);
+    desk.connected(dev.Bob!);
     // Still in the open batch: shown there, once.
-    expect(sentTo("Adrian", "batch.updated")).toHaveLength(1);
-    desk.connected(dev.Adrian!);
-    expect(sentTo("Adrian", "batch.updated")).toHaveLength(1);
+    expect(sentTo("Bob", "batch.updated")).toHaveLength(1);
+    desk.connected(dev.Bob!);
+    expect(sentTo("Bob", "batch.updated")).toHaveLength(1);
   });
 });
 
@@ -290,16 +290,16 @@ describe("messages to the lead (decision 14)", () => {
   it("stores the message and delivers the reply now or on connect", () => {
     const got: string[] = [];
     desk.on("message", (m) => got.push(`${m.developer}: ${m.text}`));
-    const mid = desk.messageLead(dev.Adrian!.id, "Shouldn't we discuss saving first?");
-    expect(got).toEqual(["Adrian: Shouldn't we discuss saving first?"]);
-    online.delete(dev.Adrian!.id);
+    const mid = desk.messageLead(dev.Bob!.id, "Shouldn't we discuss saving first?");
+    expect(got).toEqual(["Bob: Shouldn't we discuss saving first?"]);
+    online.delete(dev.Bob!.id);
     desk.replyMessage(mid, "Good point, adding it as a topic.");
-    expect(sentTo("Adrian", "lead.reply")).toHaveLength(0);
-    online.add(dev.Adrian!.id);
-    desk.connected(dev.Adrian!);
-    expect(sentTo("Adrian", "lead.reply")[0]!.message).toMatchObject({ reply: "Good point, adding it as a topic." });
-    desk.connected(dev.Adrian!);
-    expect(sentTo("Adrian", "lead.reply")).toHaveLength(1); // only once
+    expect(sentTo("Bob", "lead.reply")).toHaveLength(0);
+    online.add(dev.Bob!.id);
+    desk.connected(dev.Bob!);
+    expect(sentTo("Bob", "lead.reply")[0]!.message).toMatchObject({ reply: "Good point, adding it as a topic." });
+    desk.connected(dev.Bob!);
+    expect(sentTo("Bob", "lead.reply")).toHaveLength(1); // only once
   });
 });
 
@@ -307,8 +307,8 @@ describe("collisions (product decision 9)", () => {
   function twoAnswers() {
     const qa = ask("Storage?");
     const qb = ask("Storage format?");
-    answerAll("Adrian", batchOf("Adrian")!, 0);
-    answerAll("Puya", batchOf("Puya")!, 1);
+    answerAll("Bob", batchOf("Bob")!, 0);
+    answerAll("Alice", batchOf("Alice")!, 1);
     const [b, a] = desk.answers();
     return { a: a!.answerId, b: b!.answerId, qa, qb };
   }
@@ -318,30 +318,30 @@ describe("collisions (product decision 9)", () => {
     const settled: string[] = [];
     desk.on("collisionSettled", (c) => settled.push(`${c.how}: ${c.outcome}`));
     const cid = desk.markCollision(a, b, "one says JSON, the other SQLite");
-    const toAdrian = sentTo("Adrian", "collision")[0]!.message as Extract<HostMessage, { type: "collision" }>;
-    expect(toAdrian).toMatchObject({ role: "side", a: { by: "Adrian" }, b: { by: "Puya" } });
-    expect(sentTo("Puya", "collision")[0]!.message).toMatchObject({ a: { by: "Puya" }, b: { by: "Adrian" } });
-    desk.collisionChoice(dev.Adrian!.id, cid, "theirs");
+    const toBob = sentTo("Bob", "collision")[0]!.message as Extract<HostMessage, { type: "collision" }>;
+    expect(toBob).toMatchObject({ role: "side", a: { by: "Bob" }, b: { by: "Alice" } });
+    expect(sentTo("Alice", "collision")[0]!.message).toMatchObject({ a: { by: "Alice" }, b: { by: "Bob" } });
+    desk.collisionChoice(dev.Bob!.id, cid, "theirs");
     expect(settled).toEqual([]);
-    desk.collisionChoice(dev.Puya!.id, cid, "mine");
+    desk.collisionChoice(dev.Alice!.id, cid, "mine");
     expect(settled).toEqual(["agreed: No"]);
-    expect(sentTo("Adrian", "collision.settled")).toHaveLength(1);
-    expect(() => desk.collisionChoice(dev.Puya!.id, cid, "mine")).toThrow("no longer asking");
+    expect(sentTo("Bob", "collision.settled")).toHaveLength(1);
+    expect(() => desk.collisionChoice(dev.Alice!.id, cid, "mine")).toThrow("no longer asking");
   });
 
   it("they disagree: the owner decides", () => {
     addDeveloper("Eve");
     const qa = ask("X?");
     const qb = ask("Y?");
-    answerAll("Adrian", batchOf("Adrian")!, 0);
+    answerAll("Bob", batchOf("Bob")!, 0);
     answerAll("Eve", batchOf("Eve")!, 1);
-    const [eve, adrian] = desk.answers();
+    const [eve, bob] = desk.answers();
     expect([qa, qb].length).toBe(2);
-    const cid = desk.markCollision(adrian!.answerId, eve!.answerId, "contradiction");
-    expect(() => desk.collisionChoice(dev.Puya!.id, cid, "mine")).toThrow("isn't between you");
-    desk.collisionChoice(dev.Adrian!.id, cid, "mine");
+    const cid = desk.markCollision(bob!.answerId, eve!.answerId, "contradiction");
+    expect(() => desk.collisionChoice(dev.Alice!.id, cid, "mine")).toThrow("isn't between you");
+    desk.collisionChoice(dev.Bob!.id, cid, "mine");
     desk.collisionChoice(dev.Eve!.id, cid, "mine");
-    expect(sentTo("Puya", "collision")[0]!.message).toMatchObject({ role: "owner" });
+    expect(sentTo("Alice", "collision")[0]!.message).toMatchObject({ role: "owner" });
     desk.collisionDecide(cid, { text: "Both, behind a setting" });
     expect(sentTo("Eve", "collision.settled")[0]!.message).toMatchObject({ outcome: "Both, behind a setting", how: "owner" });
   });
@@ -349,7 +349,7 @@ describe("collisions (product decision 9)", () => {
   it("refuses a collision between one person's own answers", () => {
     const q1 = ask("Q1", { group: "g" });
     const q2 = ask("Q2", { group: "g" });
-    answerAll("Adrian", batchOf("Adrian")!);
+    answerAll("Bob", batchOf("Bob")!);
     const [x, y] = desk.answers();
     expect([q1, q2].length).toBe(2);
     expect(() => desk.markCollision(x!.answerId, y!.answerId, "self")).toThrow("same person");
@@ -360,88 +360,88 @@ describe("owner view (decision 12)", () => {
   it("lists open questions with who has them, hands one on, and keeps the activity log", () => {
     const first = ask("First");
     const follow = ask("Follow", { dependsOn: [first] });
-    const b = batchOf("Adrian")!;
+    const b = batchOf("Bob")!;
     expect(desk.queue()).toMatchObject([
-      { id: first, state: "assigned", assignedTo: "Adrian" },
+      { id: first, state: "assigned", assignedTo: "Bob" },
       { id: follow, state: "held", heldOn: [first] },
     ]);
-    desk.handOn(first, "Puya");
-    expect(desk.queue()[0]).toMatchObject({ id: first, state: "open", target: "Puya" });
-    expect(batchOf("Puya")!.q).toEqual([first]);
-    expect(() => desk.submit(dev.Adrian!.id, b.id, [{ kind: "answer", questionId: first, choices: [0] }])).toThrow("isn't yours");
+    desk.handOn(first, "Alice");
+    expect(desk.queue()[0]).toMatchObject({ id: first, state: "open", target: "Alice" });
+    expect(batchOf("Alice")!.q).toEqual([first]);
+    expect(() => desk.submit(dev.Bob!.id, b.id, [{ kind: "answer", questionId: first, choices: [0] }])).toThrow("isn't yours");
     expect(desk.activity(3).map((e) => e.kind)).toEqual(["delivered", "handed on", "delivered"]);
   });
 });
 
 describe("age limit (decision 15)", () => {
   it("a question waiting longer than the limit goes ahead of the developer's topics", () => {
-    feature("mod/features/0008-x/README.md", "In progress (Adrian)");
+    feature("mod/features/0008-x/README.md", "In progress (Bob)");
     const old = ask("About mod 0006?");
     advance(16 * MIN);
     const mine = ask("About my feature?", { topic: "mod/features/0008-x/README.md" });
-    const b1 = batchOf("Adrian")!;
+    const b1 = batchOf("Bob")!;
     expect(b1.q).toEqual([old]);
-    answerAll("Adrian", b1);
+    answerAll("Bob", b1);
     // Under the limit, the topic preference still wins.
     ask("Another general one?");
-    expect(batchOf("Adrian")!.q).toEqual([mine]);
+    expect(batchOf("Bob")!.q).toEqual([mine]);
   });
 });
 
 describe("questions for one developer (host 0002 decision 16)", () => {
   it("goes only to them, waits while they're away, and only the owner hands it on", () => {
     expect(() => ask("For nobody", { for: "Zed" })).toThrow("no developer named Zed");
-    const q = ask("Did the siege test pass?", { for: "Adrian" });
-    expect(batchOf("Puya")).toBeNull();
-    online.delete(dev.Adrian!.id);
+    const q = ask("Did the siege test pass?", { for: "Bob" });
+    expect(batchOf("Alice")).toBeNull();
+    online.delete(dev.Bob!.id);
     advance(5 * 60 * MIN);
     desk.sweep();
-    expect(batchOf("Puya")).toBeNull();
-    online.add(dev.Adrian!.id);
-    const b = batchOf("Adrian")!;
+    expect(batchOf("Alice")).toBeNull();
+    online.add(dev.Bob!.id);
+    const b = batchOf("Bob")!;
     expect(b.q).toEqual([q]);
     // Not answered within the timer: it stays theirs instead of being handed on.
     advance(61 * MIN);
     desk.sweep();
-    expect(batchOf("Puya")).toBeNull();
-    expect(batchOf("Adrian")!.q).toEqual([q]);
-    desk.handOn(q, "Puya");
-    expect(batchOf("Puya")!.q).toEqual([q]);
+    expect(batchOf("Alice")).toBeNull();
+    expect(batchOf("Bob")!.q).toEqual([q]);
+    desk.handOn(q, "Alice");
+    expect(batchOf("Alice")!.q).toEqual([q]);
   });
 
   it("a held question for someone is released to them, not to whoever answered its link", () => {
     const first = ask("First");
-    const second = ask("Second", { dependsOn: [first], for: "Adrian" });
-    answerAll("Puya", batchOf("Puya")!);
+    const second = ask("Second", { dependsOn: [first], for: "Bob" });
+    answerAll("Alice", batchOf("Alice")!);
     desk.release(second);
-    expect(batchOf("Puya")).toBeNull();
-    expect(batchOf("Adrian")!.q).toEqual([second]);
+    expect(batchOf("Alice")).toBeNull();
+    expect(batchOf("Bob")!.q).toEqual([second]);
   });
 
   it("passing it on makes it an ordinary question", () => {
-    const q = ask("Yours?", { for: "Adrian" });
-    const b = batchOf("Adrian")!;
-    desk.submit(dev.Adrian!.id, b.id, [{ kind: "pass", questionId: q, reason: "Puya knows" }]);
-    expect(batchOf("Puya")!.q).toEqual([q]);
+    const q = ask("Yours?", { for: "Bob" });
+    const b = batchOf("Bob")!;
+    desk.submit(dev.Bob!.id, b.id, [{ kind: "pass", questionId: q, reason: "Alice knows" }]);
+    expect(batchOf("Alice")!.q).toEqual([q]);
   });
 });
 
 describe("stop here (host 0002 decision 17)", () => {
   it("submits what's answered; the rest goes back for later or for someone else", () => {
     const ids = [ask("A", { group: "g" }), ask("B", { group: "g" }), ask("C", { group: "g" })];
-    const b = batchOf("Adrian")!;
+    const b = batchOf("Bob")!;
     expect(b.q).toEqual(ids);
-    expect(() => desk.submit(dev.Adrian!.id, b.id, [{ kind: "answer", questionId: ids[0]!, choices: [0] }])).toThrow("need an answer");
-    desk.submit(dev.Adrian!.id, b.id, [{ kind: "answer", questionId: ids[0]!, choices: [0] }], true);
+    expect(() => desk.submit(dev.Bob!.id, b.id, [{ kind: "answer", questionId: ids[0]!, choices: [0] }])).toThrow("need an answer");
+    desk.submit(dev.Bob!.id, b.id, [{ kind: "answer", questionId: ids[0]!, choices: [0] }], true);
     expect(desk.questionInfo(ids[0]!).state).toBe("answered");
-    expect(batchOf("Puya")!.q).toEqual([ids[1], ids[2]]);
-    expect(desk.activity().some((e) => e.text === "Adrian stopped before answering it")).toBe(true);
+    expect(batchOf("Alice")!.q).toEqual([ids[1], ids[2]]);
+    expect(desk.activity().some((e) => e.text === "Bob stopped before answering it")).toBe(true);
   });
 
   it("with nothing answered, the whole batch goes back", () => {
     const q = ask("Alone");
-    const b = batchOf("Adrian")!;
-    desk.submit(dev.Adrian!.id, b.id, [], true);
-    expect(batchOf("Adrian")!.q).toEqual([q]);
+    const b = batchOf("Bob")!;
+    desk.submit(dev.Bob!.id, b.id, [], true);
+    expect(batchOf("Bob")!.q).toEqual([q]);
   });
 });

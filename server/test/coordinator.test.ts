@@ -122,7 +122,7 @@ describe("the lead", () => {
   it("is told about desk events: answers and messages", async () => {
     make();
     const id = desk.ask({ topic: "general", text: "Q?", options: ["A", "B"] });
-    const { code } = store.createInvite({ name: "Adrian", role: "developer" }, new Date());
+    const { code } = store.createInvite({ name: "Bob", role: "developer" }, new Date());
     const r = store.redeemInvite(code, new Date());
     if (!r.ok) throw new Error();
     const batch = desk.requestBatch(r.developer.id)!;
@@ -130,7 +130,7 @@ describe("the lead", () => {
     desk.messageLead(r.developer.id, "hello lead");
     await coord.idle();
     const prompt = runner.of("lead")[0]!.prompt;
-    expect(prompt).toContain(`Adrian answered Q${id}`);
+    expect(prompt).toContain(`Bob answered Q${id}`);
     expect(prompt).toContain('"hello lead"');
   });
 
@@ -156,7 +156,7 @@ describe("the lead", () => {
     runner.scripts.lead.push(async () => ({ contextTokens: 5000 }));
     runner.scripts.lead.push(async (turn) => {
       expect(turn.tools).toHaveLength(0);
-      return { text: "Waiting on Q3 from Adrian." };
+      return { text: "Waiting on Q3 from Bob." };
     });
     make({ leadContextLimit: 4000 });
     coord.event("big");
@@ -165,7 +165,7 @@ describe("the lead", () => {
     await coord.idle();
     const fresh = runner.of("lead")[2]!;
     expect(fresh.resume).toBeUndefined();
-    expect(fresh.prompt).toContain("Waiting on Q3 from Adrian.");
+    expect(fresh.prompt).toContain("Waiting on Q3 from Bob.");
     expect(coord.usage().map((u) => u.ended)).toEqual([true, false]);
   });
 });
@@ -188,17 +188,17 @@ describe("the builder", () => {
     runner.scripts.lead.push(async (turn, call) => {
       expect(turn.prompt).toContain('"Which block id?"');
       const id = Number(/builder question (\d+)/.exec(turn.prompt)![1]);
-      await call("answer_builder", { builderQuestionId: id, answer: "puya_craft:urn", handling: "from the docs" });
+      await call("answer_builder", { builderQuestionId: id, answer: "game:urn", handling: "from the docs" });
     });
     runner.scripts.lead.push(async (turn, call) => {
       expect(turn.prompt).toContain("reports it done");
-      await call("build_feedback", { builderId, confirmed: true, notes: "Puya tried it" });
+      await call("build_feedback", { builderId, confirmed: true, notes: "Alice tried it" });
     });
     make();
     coord.event("go");
     await until(() => runner.of("lead").length >= 4);
     await coord.idle();
-    expect(answer).toBe("puya_craft:urn");
+    expect(answer).toBe("game:urn");
     expect(feedback).toContain("Confirmed");
     expect(runner.of("lead")[3]!.prompt).toContain("finished: confirmed");
     const row = store.db.prepare("SELECT state FROM builder_queue").get() as { state: string };
@@ -346,7 +346,7 @@ describe("host 0004 tools", () => {
   let commands: import("../src/commands.js").CommandCenter;
   let jobs: import("../src/jobs.js").BuildQueue;
   let recs: import("../src/recommendations.js").Recommendations;
-  let adrian: import("../src/store.js").Developer;
+  let bob: import("../src/store.js").Developer;
 
   async function setup() {
     const { CommandCenter } = await import("../src/commands.js");
@@ -358,10 +358,10 @@ describe("host 0004 tools", () => {
     commands = new CommandCenter({ store, codebase, dataDir, send });
     jobs = new BuildQueue({ store, codebase, dataDir });
     recs = new Recommendations({ store, dataDir, send });
-    const { code } = store.createInvite({ name: "Adrian", role: "developer" }, new Date());
+    const { code } = store.createInvite({ name: "Bob", role: "developer" }, new Date());
     const r = store.redeemInvite(code, new Date());
     if (!r.ok) throw new Error();
-    adrian = r.developer;
+    bob = r.developer;
     make({ commands, jobs, recommendations: recs, dataDir });
   }
 
@@ -374,15 +374,15 @@ describe("host 0004 tools", () => {
     const sha = "c".repeat(40);
     runner.scripts.lead.push(async (turn, call) => {
       const bq = Number(/builder question (\d+)/.exec(turn.prompt)![1]);
-      await call("client_command", { developer: "Adrian", command: "run-game", why: "the builder wants to see the urn", commit: sha, builderQuestionId: bq });
+      await call("client_command", { developer: "Bob", command: "run-game", why: "the builder wants to see the urn", commit: sha, builderQuestionId: bq });
     });
     coord.queueBuilder("a/README.md");
     await until(() => sent.length === 1);
     const cmd = sent[0]!.m as { commandId: number; commit: string };
-    expect(sent[0]!.to).toBe(adrian.id);
+    expect(sent[0]!.to).toBe(bob.id);
     expect(cmd.commit).toBe(sha);
-    commands.handle(adrian, { type: "command.decision", id: "1", commandId: cmd.commandId, decision: "once" });
-    commands.handle(adrian, { type: "command.result", id: "2", commandId: cmd.commandId, exitCode: 0, tail: "urn placed", skipped: [] });
+    commands.handle(bob, { type: "command.decision", id: "1", commandId: cmd.commandId, decision: "once" });
+    commands.handle(bob, { type: "command.result", id: "2", commandId: cmd.commandId, exitCode: 0, tail: "urn placed", skipped: [] });
     await until(() => result !== "");
     expect(result).toContain("ended with exit code 0");
     expect(result).toContain("urn placed");
@@ -406,15 +406,15 @@ describe("host 0004 tools", () => {
     await setup();
     const diff = "diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-a\n+b\n";
     runner.scripts.lead.push(async (turn, call) => {
-      expect(turn.prompt).toContain("Recommendation 1 from Adrian");
+      expect(turn.prompt).toContain("Recommendation 1 from Bob");
       await call("review_recommendation", { recommendationId: 1, view: "fits decision 3" });
     });
     runner.scripts.builder.push(async (turn, call) => {
-      expect(turn.prompt).toContain("Review recommended code change 1 from Adrian");
+      expect(turn.prompt).toContain("Review recommended code change 1 from Bob");
       expect(turn.prompt).toContain("fits decision 3");
       await call("decide_recommendation", { recommendationId: 1, accepted: true, reason: "taken", commit: "d".repeat(40) });
     });
-    recs.handle(adrian, { type: "recommendation", id: "1", base: "e".repeat(40), diff, note: "rename" });
+    recs.handle(bob, { type: "recommendation", id: "1", base: "e".repeat(40), diff, note: "rename" });
     await until(() => sent.some((s) => s.m.type === "recommendation.outcome"));
     expect(sent.find((s) => s.m.type === "recommendation.outcome")!.m).toMatchObject({ recommendationId: 1, accepted: true });
     await until(() => (store.db.prepare("SELECT state FROM builder_queue").get() as { state: string }).state === "done");
@@ -447,7 +447,7 @@ describe("behind the hub (host 0007)", () => {
   it("pauses when the hub says so, without reporting a limit of its own", async () => {
     const limits: unknown[] = [];
     make({ onLimit: (r) => limits.push(r) });
-    coord.pauseFor("PuyaCraft's lead hit the usage limit", Date.now() + 60_000);
+    coord.pauseFor("Game's lead hit the usage limit", Date.now() + 60_000);
     expect(coord.isPaused).toBe(true);
     expect(host.states.at(-1)).toMatchObject({ state: "paused" });
     coord.event("waits");

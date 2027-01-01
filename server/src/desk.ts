@@ -707,7 +707,7 @@ export class Desk extends EventEmitter<DeskEvents> {
     return String((this.db.prepare("SELECT path FROM topics WHERE id = ?").get(topicId) as Row).path);
   }
 
-  /** Who claims a feature, from its document's status line, e.g. "**Status:** In progress (Puya)" (decision 5). */
+  /** Who claims a feature, from its document's status line, e.g. "**Status:** In progress (Alice)" (decision 5). */
   claimers(topicPath: string): string[] {
     if (topicPath === "general") return [];
     const file = join(this.codebase, topicPath);

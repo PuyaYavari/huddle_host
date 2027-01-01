@@ -79,18 +79,18 @@ afterEach(async () => {
 
 describe("PC-only work (host 0008)", () => {
   it("knows each connection's device from the pass and shows it in the online list", async () => {
-    const puya = await signIn(1, "Puya", "pc");
-    await signIn(2, "Adrian", "phone");
-    expect(host.deviceOf(devId("Adrian"))).toBe("phone");
-    expect(host.deviceOf(devId("Puya"))).toBe("pc");
-    const s = await puya.c.next("status", (m) => m.online.length === 2);
-    expect(s.online).toEqual(expect.arrayContaining([{ name: "Adrian", role: "developer", device: "phone" }, { name: "Puya", role: "developer", device: "pc" }]));
+    const alice = await signIn(1, "Alice", "pc");
+    await signIn(2, "Bob", "phone");
+    expect(host.deviceOf(devId("Bob"))).toBe("phone");
+    expect(host.deviceOf(devId("Alice"))).toBe("pc");
+    const s = await alice.c.next("status", (m) => m.online.length === 2);
+    expect(s.online).toEqual(expect.arrayContaining([{ name: "Bob", role: "developer", device: "phone" }, { name: "Alice", role: "developer", device: "pc" }]));
   });
 
   it("keeps questions that need a PC out of a phone's batch and lists them as waiting for the PC", async () => {
     ask("Does the pottery wheel spin?", { needsPc: "run the game and check the pottery wheel" });
     ask("Which name do you prefer?");
-    const phone = await signIn(2, "Adrian", "phone");
+    const phone = await signIn(2, "Bob", "phone");
     expect(phone.welcome.status.waitingForPc).toEqual([
       expect.objectContaining({ kind: "question", title: "Does the pottery wheel spin?", reason: "run the game and check the pottery wheel", yours: false }),
     ]);
@@ -99,70 +99,70 @@ describe("PC-only work (host 0008)", () => {
     phone.c.close();
     await phone.c.closed;
     // On the PC the same person gets it.
-    const pc = await signIn(2, "Adrian", "pc");
+    const pc = await signIn(2, "Bob", "pc");
     const restored = await pc.c.next("batch");
     expect(restored.questions.map((q) => q.text)).toEqual(["Which name do you prefer?"]);
-    expect(desk.waitingForPc(devId("Adrian"))).toHaveLength(1);
+    expect(desk.waitingForPc(devId("Bob"))).toHaveLength(1);
   });
 
   it("lets the batch follow its person to the phone without the PC questions, kept for them, then handed on", async () => {
     ask("Does the pottery wheel spin?", { needsPc: "run the game", group: "g" });
     ask("Which name do you prefer?", { group: "g" });
-    const pc = await signIn(2, "Adrian", "pc");
+    const pc = await signIn(2, "Bob", "pc");
     const b = await pc.c.request({ type: "batch.request" }, "batch");
     expect(b.questions).toHaveLength(2);
     pc.c.close();
     await pc.c.closed;
-    const phone = await signIn(2, "Adrian", "phone");
+    const phone = await signIn(2, "Bob", "phone");
     const restored = await phone.c.next("batch");
     expect(restored.questions.map((q) => q.text)).toEqual(["Which name do you prefer?"]);
     expect(phone.welcome.status.waitingForPc).toBeUndefined(); // computed before the batch was pruned
-    expect(desk.waitingForPc(devId("Adrian"))).toEqual([expect.objectContaining({ title: "Does the pottery wheel spin?", yours: true })]);
-    // Puya on a PC doesn't get it while it's kept for Adrian ...
-    const puya = await signIn(1, "Puya", "pc");
-    await puya.c.request({ type: "batch.request" }, "batch.none");
-    // ... until the hand-on time passes with Adrian still on his phone.
+    expect(desk.waitingForPc(devId("Bob"))).toEqual([expect.objectContaining({ title: "Does the pottery wheel spin?", yours: true })]);
+    // Alice on a PC doesn't get it while it's kept for Bob ...
+    const alice = await signIn(1, "Alice", "pc");
+    await alice.c.request({ type: "batch.request" }, "batch.none");
+    // ... until the hand-on time passes with Bob still on his phone.
     clock += 61_000;
     desk.sweep();
-    const handed = await puya.c.request({ type: "batch.request" }, "batch");
+    const handed = await alice.c.request({ type: "batch.request" }, "batch");
     // (His unanswered phone batch is handed on too, as any batch is after the hand-on time.)
     expect(handed.questions.map((q) => q.text)).toContain("Does the pottery wheel spin?");
   });
 
   it("refreshes the status when the lead asks a question that needs a PC, so the phone's list is current", async () => {
-    const phone = await signIn(3, "Adrian", "phone");
+    const phone = await signIn(3, "Bob", "phone");
     ask("Does the pottery wheel spin?", { needsPc: "run the game" });
     const s = await phone.c.next("status", (m) => (m.waitingForPc ?? []).length > 0);
     expect(s.waitingForPc).toEqual([expect.objectContaining({ kind: "question", title: "Does the pottery wheel spin?", reason: "run the game" })]);
   });
 
   it("holds a command for someone on the phone and sends it when they're on a PC", async () => {
-    const phone = await signIn(2, "Adrian", "phone");
-    const id = await commands.send({ developer: "Adrian", command: "run-game", why: "try the pottery wheel", askedBy: "lead" });
+    const phone = await signIn(2, "Bob", "phone");
+    const id = await commands.send({ developer: "Bob", command: "run-game", why: "try the pottery wheel", askedBy: "lead" });
     expect(commands.isHeld(id)).toBe(true);
     const s = await phone.c.next("status", (m) => (m.waitingForPc ?? []).length > 0);
     expect(s.waitingForPc).toEqual([expect.objectContaining({ kind: "command", title: "run-game", reason: "try the pottery wheel", yours: true })]);
     expect(phone.c.received.some((m) => m.type === "command")).toBe(false);
     phone.c.close();
     await phone.c.closed;
-    const pc = await signIn(2, "Adrian", "pc");
+    const pc = await signIn(2, "Bob", "pc");
     const cmd = await pc.c.next("command");
     expect(cmd).toMatchObject({ commandId: id, name: "run-game", why: "try the pottery wheel" });
     expect(commands.isHeld(id)).toBe(false);
-    expect(commands.heldFor(devId("Adrian"))).toEqual([]);
+    expect(commands.heldFor(devId("Bob"))).toEqual([]);
   });
 
   it("keeps held commands across a restart, and cancels one that waits without sending it", async () => {
-    await signIn(2, "Adrian", "phone");
-    const a = await commands.send({ developer: "Adrian", command: "run-game", why: "one", askedBy: "lead" });
-    const b = await commands.send({ developer: "Adrian", command: "run-game", why: "two", askedBy: "lead" });
+    await signIn(2, "Bob", "phone");
+    const a = await commands.send({ developer: "Bob", command: "run-game", why: "one", askedBy: "lead" });
+    const b = await commands.send({ developer: "Bob", command: "run-game", why: "two", askedBy: "lead" });
     // A new command center on the same store, as after a restart: held ones aren't marked lost.
     const again = new CommandCenter({ store, codebase, dataDir: codebase, send: () => true });
-    expect(again.heldFor(devId("Adrian")).map((c) => c.commandId)).toEqual([a, b]);
+    expect(again.heldFor(devId("Bob")).map((c) => c.commandId)).toEqual([a, b]);
     const outcomes: string[] = [];
     again.on("outcome", (o) => outcomes.push(`${o.commandId}:${o.state}`));
     again.cancel(a);
     expect(outcomes).toEqual([`${a}:cancelled`]);
-    expect(again.heldFor(devId("Adrian")).map((c) => c.commandId)).toEqual([b]);
+    expect(again.heldFor(devId("Bob")).map((c) => c.commandId)).toEqual([b]);
   });
 });

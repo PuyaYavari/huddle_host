@@ -803,7 +803,7 @@ export class Coordinator {
       {
         name: "set_feature",
         description:
-          "Add or update one feature of the overview shown in the app's Progress and Planning (host 0006). key: a stable id, e.g. \"product/0003\", \"mod/0008\", or \"plan/languages\" for a plan item without a folder. level: product, project (parent: its product feature's key) or plan. group: the feature group's name, if any. status as in the docs (Discussing, Agreed, In progress (Puya), Done, Postponed, Dropped; plan items: Agreed or Not scheduled). description: a few sentences, markdown. milestones: a short checklist, done or not (e.g. discussed, documents agreed, built, tested, confirmed, plus the steps its document lists). docs: its documents' paths in the codebase (questions on them count for it). Call it whenever a feature's docs change.",
+          "Add or update one feature of the overview shown in the app's Progress and Planning (host 0006). key: a stable id, e.g. \"product/0003\", \"mod/0008\", or \"plan/languages\" for a plan item without a folder. level: product, project (parent: its product feature's key) or plan. group: the feature group's name, if any. status as in the docs (Discussing, Agreed, In progress (<name>), Done, Postponed, Dropped; plan items: Agreed or Not scheduled). description: a few sentences, markdown. milestones: a short checklist, done or not (e.g. discussed, documents agreed, built, tested, confirmed, plus the steps its document lists). docs: its documents' paths in the codebase (questions on them count for it). Call it whenever a feature's docs change.",
         schema: {
           key: z.string(),
           level: z.enum(["product", "project", "plan"]),

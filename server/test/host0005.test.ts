@@ -127,7 +127,7 @@ describe("the download page and update files", () => {
 
   it("serves the installer without login, latest.yml only with a token, nothing else", async () => {
     apps.publish(build(base, "0.2.0"));
-    const { token } = await joinAs("Adrian");
+    const { token } = await joinAs("Bob");
     const installer = await fetch(`${httpBase}/app/Huddle-Setup-0.2.0.exe`);
     expect(installer.status).toBe(200);
     expect(await installer.text()).toBe("installer 0.2.0");
@@ -144,13 +144,13 @@ describe("the download page and update files", () => {
 
 describe("the welcome and app.available", () => {
   it("names the codebase, and the newest app once one is published", async () => {
-    const first = await joinAs("Puya", "owner");
+    const first = await joinAs("Alice", "owner");
     expect(first.welcome.codebase).toBe("MyGame");
     expect(first.welcome.app).toBeUndefined();
     apps.publish(build(base, "0.3.0"));
     const announced = await first.c.next("app.available");
     expect(announced.version).toBe("0.3.0");
-    const second = await joinAs("Adrian");
+    const second = await joinAs("Bob");
     expect(second.welcome.app).toEqual({ version: "0.3.0" });
     expect(second.welcome.requires).toEqual({ java: ">=17" });
   });
@@ -158,11 +158,11 @@ describe("the welcome and app.available", () => {
 
 describe("messages.history", () => {
   it("returns your own messages and clarifications with their replies, oldest first", async () => {
-    const { c } = await joinAs("Adrian");
-    const other = await joinAs("Puya", "owner");
+    const { c } = await joinAs("Bob");
+    const other = await joinAs("Alice", "owner");
     await c.request({ type: "lead.message", text: "Where is the plan?" }, "ok");
-    await other.c.request({ type: "lead.message", text: "Not Adrian's" }, "ok");
-    const mine = store.messageHistory(store.developerByName("Adrian")!.id)[0]!;
+    await other.c.request({ type: "lead.message", text: "Not Bob's" }, "ok");
+    const mine = store.messageHistory(store.developerByName("Bob")!.id)[0]!;
     desk.replyMessage(mine.ref, "In features/README.md");
     await c.next("lead.reply");
     desk.ask({ topic: "general", text: "Which colour?", options: ["Red (Recommended)", "Blue"] });
@@ -180,8 +180,8 @@ describe("messages.history", () => {
 describe("requires", () => {
   it("is read from huddle.json (strings only) and sent with each command", async () => {
     expect(readShared(codebase).requires).toEqual({ java: ">=17" });
-    const { c } = await joinAs("Adrian");
-    await commands.send({ developer: "Adrian", command: "hello", why: "test", askedBy: "owner" });
+    const { c } = await joinAs("Bob");
+    await commands.send({ developer: "Bob", command: "hello", why: "test", askedBy: "owner" });
     const cmd = await c.next("command");
     expect(cmd.requires).toEqual({ java: ">=17" });
   });

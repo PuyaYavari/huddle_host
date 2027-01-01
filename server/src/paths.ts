@@ -11,7 +11,7 @@ export function dataRoot(): string {
   return join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "huddle", "host");
 }
 
-/** e.g. …/Huddle/host/PuyaCraft-1a2b3c4d: readable name plus a hash of the full path. */
+/** e.g. …/Huddle/host/Game-1a2b3c4d: readable name plus a hash of the full path. */
 export function dataDirFor(codebase: string): string {
   const abs = resolve(codebase);
   const tag = createHash("sha256").update(abs.toLowerCase()).digest("hex").slice(0, 8);

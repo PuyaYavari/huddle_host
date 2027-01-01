@@ -9,9 +9,9 @@ const SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const clientMessages = [
   { type: "hello", id: "1", version: PROTOCOL_VERSION, token: "t", client },
   { type: "join", id: "2", version: PROTOCOL_VERSION, code: "ABCD-EFGH", client },
-  { type: "invite.create", id: "3", name: "Adrian", role: "developer" },
-  { type: "invite.create", id: "4", forDeveloper: "Adrian" },
-  { type: "developer.revoke", id: "5", developer: "Adrian" },
+  { type: "invite.create", id: "3", name: "Bob", role: "developer" },
+  { type: "invite.create", id: "4", forDeveloper: "Bob" },
+  { type: "developer.revoke", id: "5", developer: "Bob" },
   { type: "developers.list", id: "6" },
   { type: "state.reply", id: "7", replyTo: "q", state: { commit: "abc" } },
   { type: "state.reply", id: "8", replyTo: "q", error: "no clone yet" },
@@ -32,7 +32,7 @@ const clientMessages = [
   { type: "collision.decide", id: "14", collisionId: 1, answerId: 3 },
   { type: "collision.decide", id: "15", collisionId: 1, text: "Both" },
   { type: "queue.list", id: "16" },
-  { type: "question.handOn", id: "17", questionId: 5, to: "Puya" },
+  { type: "question.handOn", id: "17", questionId: 5, to: "Alice" },
   { type: "activity.list", id: "18", limit: 20 },
   { type: "approval.decision", id: "19", approvalId: 1, approve: false, note: "not yet" },
   { type: "command.decision", id: "20", commandId: 1, decision: "declined", reason: "busy" },
@@ -58,18 +58,18 @@ const clientMessages = [
   { type: "questions.byFeature", id: "51" },
 ];
 
-const answerView = { answerId: 1, questionId: 1, question: "Q?", answer: "Yes", by: "Adrian", at: now };
+const answerView = { answerId: 1, questionId: 1, question: "Q?", answer: "Yes", by: "Bob", at: now };
 const questionView = {
   id: 1, topic: "general", text: "Q?", options: [{ label: "Yes", description: "recommended" }, { label: "No" }],
   multiSelect: false, context: { note: "Handed on", related: [answerView] }, clarifications: [{ id: 1, text: "?", reply: null }],
 };
 
-const status = { state: "running", online: [{ name: "Puya", role: "owner" }] };
+const status = { state: "running", online: [{ name: "Alice", role: "owner" }] };
 const feature = {
   key: "mod/0008", level: "project", parent: "product/0003", group: "Villager AI", name: "Offline life", status: "Discussing", description: "Villagers live on.",
   milestones: [{ text: "discussed", done: true }], docs: ["mod/features/0008/README.md"], questions: { unanswered: 2, total: 5 }, updatedAt: now,
 };
-const topicView = { id: 1, subject: "Feature order", feature: null, startedBy: "lead", why: "Adrian's answer", createdAt: now, lastAt: now, lastFrom: "lead", openProposals: 1 };
+const topicView = { id: 1, subject: "Feature order", feature: null, startedBy: "lead", why: "Bob's answer", createdAt: now, lastAt: now, lastFrom: "lead", openProposals: 1 };
 const proposal = { id: 2, topicId: 1, title: "0008 first", why: "needed sooner", changes: [{ what: "Plan order", before: "0006, 0008", after: "0008, 0006" }], state: "applied", reason: null, commits: [".@abc"], diff: "+1. 0008", createdAt: now, decidedAt: now };
 const message = { id: 3, topicId: 1, from: "owner", text: "Why?", at: now };
 const queueEntry = { id: 1, topic: "general", text: "Q?", state: "open", assignedTo: null, target: null, waitingSince: now, heldOn: [] };
@@ -82,15 +82,15 @@ const hostMessages = [
   { type: "proposal.changed", id: "65", proposal },
   { type: "planning.lead", id: "66", working: false },
   { type: "history", id: "67", replyTo: "a", items: [{ id: 1, at: now, why: "0008 first", commit: ".@abc", files: ["features/README.md"], diff: "-x\n+y", proposalId: 2 }] },
-  { type: "feature.questions", id: "68", replyTo: "a", groups: [{ key: null, name: "General", unanswered: [queueEntry], answered: [{ questionId: 2, text: "Q2?", by: "Adrian", answer: "Yes", at: now }] }] },
-  { type: "welcome", id: "1", replyTo: "a", developer: { name: "Puya", role: "owner" }, status, restore: {} },
-  { type: "welcome", id: "2", replyTo: "a", developer: { name: "Adrian", role: "developer" }, token: "t", status, restore: { batch: null } },
-  { type: "welcome", id: "3", replyTo: "a", developer: { name: "Adrian", role: "developer" }, status, restore: {}, codebase: "PuyaCraft", app: { version: "0.2.0" } },
+  { type: "feature.questions", id: "68", replyTo: "a", groups: [{ key: null, name: "General", unanswered: [queueEntry], answered: [{ questionId: 2, text: "Q2?", by: "Bob", answer: "Yes", at: now }] }] },
+  { type: "welcome", id: "1", replyTo: "a", developer: { name: "Alice", role: "owner" }, status, restore: {} },
+  { type: "welcome", id: "2", replyTo: "a", developer: { name: "Bob", role: "developer" }, token: "t", status, restore: { batch: null } },
+  { type: "welcome", id: "3", replyTo: "a", developer: { name: "Bob", role: "developer" }, status, restore: {}, codebase: "Game", app: { version: "0.2.0" } },
   { type: "refused", id: "3", reason: "version_mismatch", message: "update", hostVersion: "1.0", update: "client" },
   { type: "status", id: "4", ...status },
   { type: "status", id: "5", state: "paused", reason: "usage limit", online: [] },
-  { type: "invite.code", id: "6", replyTo: "a", code: "ABCD-EFGH", developer: "Adrian", role: "developer", newDevice: false, expiresAt: now },
-  { type: "developers", id: "7", replyTo: "a", developers: [{ name: "Puya", role: "owner", createdAt: now, lastSeenAt: null, online: true, revoked: false }] },
+  { type: "invite.code", id: "6", replyTo: "a", code: "ABCD-EFGH", developer: "Bob", role: "developer", newDevice: false, expiresAt: now },
+  { type: "developers", id: "7", replyTo: "a", developers: [{ name: "Alice", role: "owner", createdAt: now, lastSeenAt: null, online: true, revoked: false }] },
   { type: "state.query", id: "8", what: "client" },
   { type: "ok", id: "9", replyTo: "a" },
   { type: "error", id: "10", code: "not_allowed", message: "no" },
@@ -100,7 +100,7 @@ const hostMessages = [
   { type: "batch.updated", id: "14", batchId: 1, question: questionView },
   { type: "waiting", id: "15", count: 3, topics: 2 },
   { type: "lead.reply", id: "16", messageId: 1, message: "m", reply: "r" },
-  { type: "collision", id: "17", collisionId: 1, note: "n", role: "side", a: answerView, b: { ...answerView, answerId: 2, by: "Puya" } },
+  { type: "collision", id: "17", collisionId: 1, note: "n", role: "side", a: answerView, b: { ...answerView, answerId: 2, by: "Alice" } },
   { type: "collision.settled", id: "18", collisionId: 1, outcome: "Yes", how: "agreed" },
   { type: "clarification.reply", id: "21", clarificationId: 1, questionId: 1, question: "Q?", text: "?", reply: "!" },
   { type: "approval", id: "22", approvalId: 1, requestedBy: "lead", what: "git push", why: "share the docs" },
@@ -110,7 +110,7 @@ const hostMessages = [
   { type: "jobs", id: "26", replyTo: "a", jobs: [{ id: 1, queuedBy: "builder", what: "test", state: "done", queuedAt: now, exitCode: 0 }] },
   { type: "ok", id: "27", replyTo: "a", ref: 3 },
   { type: "queue", id: "19", replyTo: "a", questions: [{ id: 1, topic: "general", text: "Q?", state: "held", assignedTo: null, target: null, waitingSince: now, heldOn: [2] }] },
-  { type: "activity", id: "20", replyTo: "a", entries: [{ at: now, kind: "answered", developer: "Adrian", questionId: 1, text: "Yes" }] },
+  { type: "activity", id: "20", replyTo: "a", entries: [{ at: now, kind: "answered", developer: "Bob", questionId: 1, text: "Yes" }] },
   { type: "app.available", id: "30", version: "0.2.0" },
   {
     type: "messages",
@@ -173,9 +173,9 @@ describe("protocol", () => {
 const hubClientMessages = [
   { type: "hello", id: "1", version: PROTOCOL_VERSION, token: "t", client },
   { type: "join", id: "2", version: PROTOCOL_VERSION, code: "ABCD-EFGH", client },
-  { type: "hub.open", id: "3", projectId: "puyacraft" },
+  { type: "hub.open", id: "3", projectId: "game" },
   { type: "hub.state", id: "4" },
-  { type: "hub.project.add", id: "5", name: "E-Care", root: "D:\\Proj\\E-Care" },
+  { type: "hub.project.add", id: "5", name: "Notes", root: "D:\\Proj\\Notes" },
   { type: "hub.project.update", id: "6", projectId: "e-care", idleMinutes: 60, alwaysOn: true, settings: { model: "claude-opus-5-6", effort: "high", builder: false } },
   { type: "hub.project.remove", id: "7", projectId: "e-care" },
   { type: "hub.project.start", id: "8", projectId: "e-care" },
@@ -187,27 +187,27 @@ const hubClientMessages = [
   { type: "hub.access.set", id: "14", personId: 3, projectId: "e-care", role: null },
   { type: "hub.activity", id: "15", limit: 20 },
 ];
-const card = { id: "puyacraft", name: "PuyaCraft", role: "owner", state: "asleep", waiting: 2 };
+const card = { id: "game", name: "Game", role: "owner", state: "asleep", waiting: 2 };
 const hubMessages = [
-  { type: "hub.welcome", id: "1", replyTo: "1", person: { id: 1, name: "Puya", hubOwner: true }, projects: [card], app: { version: "0.4.0" }, local: { puyacraft: "D:\\Proj\\PuyaCraft" } },
+  { type: "hub.welcome", id: "1", replyTo: "1", person: { id: 1, name: "Alice", hubOwner: true }, projects: [card], app: { version: "0.4.0" }, local: { game: "D:\\Proj\\Game" } },
   { type: "hub.projects", id: "2", projects: [card] },
-  { type: "hub.ready", id: "3", replyTo: "3", projectId: "puyacraft", path: "/p/puyacraft/ws", git: "/p/puyacraft/git/root" },
+  { type: "hub.ready", id: "3", replyTo: "3", projectId: "game", path: "/p/game/ws", git: "/p/game/git/root" },
   {
     type: "hub.view",
     id: "4",
     view: {
-      projects: [{ id: "puyacraft", name: "PuyaCraft", root: "D:\\Proj\\PuyaCraft", state: "running", idleMinutes: 120, alwaysOn: false, settings: { builder: true }, startedAt: now, error: null, connected: ["Puya"], waitingFor: [] }],
-      people: [{ id: 1, name: "Puya", hubOwner: true, device: "PC", lastSeen: now, online: true }],
-      access: [{ personId: 2, projectId: "puyacraft", role: "developer" }],
-      usage: [{ projectId: "puyacraft", day: "2027-01-01", tokensIn: 100, tokensOut: 20, cost: 0.5 }],
+      projects: [{ id: "game", name: "Game", root: "D:\\Proj\\Game", state: "running", idleMinutes: 120, alwaysOn: false, settings: { builder: true }, startedAt: now, error: null, connected: ["Alice"], waitingFor: [] }],
+      people: [{ id: 1, name: "Alice", hubOwner: true, device: "PC", lastSeen: now, online: true }],
+      access: [{ personId: 2, projectId: "game", role: "developer" }],
+      usage: [{ projectId: "game", day: "2027-01-01", tokensIn: 100, tokensOut: 20, cost: 0.5 }],
       paused: null,
     },
   },
   { type: "hub.invite", id: "5", replyTo: "11", code: "ABCD-EFGH", name: "Sam", expiresAt: now },
   { type: "hub.project", id: "6", replyTo: "5", projectId: "e-care", starter: "{}" },
-  { type: "hub.activity", id: "7", replyTo: "15", entries: [{ at: now, kind: "started", person: null, projectId: "puyacraft", text: "started" }] },
+  { type: "hub.activity", id: "7", replyTo: "15", entries: [{ at: now, kind: "started", person: null, projectId: "game", text: "started" }] },
   { type: "ok", id: "8", replyTo: "9" },
-  { type: "error", id: "9", code: "unavailable", message: "PuyaCraft failed to start" },
+  { type: "error", id: "9", code: "unavailable", message: "Game failed to start" },
   { type: "refused", id: "10", reason: "version_mismatch", message: "update", hostVersion: PROTOCOL_VERSION, update: "client" },
   { type: "app.available", id: "11", version: "0.4.1" },
 ];
@@ -224,7 +224,7 @@ describe("the hub's messages (product 0004)", () => {
     expect(parseHubClientMessage(JSON.stringify({ type: "hub.access.set", id: "1", personId: 1, projectId: "x", role: "admin" })).ok).toBe(false);
   });
   it("parses the IPC messages between hub and host", () => {
-    expect(HubToHost.parse({ type: "init", key: "a".repeat(44), projectId: "puyacraft", settings: {} })).toMatchObject({ settings: { builder: true } });
+    expect(HubToHost.parse({ type: "init", key: "a".repeat(44), projectId: "game", settings: {} })).toMatchObject({ settings: { builder: true } });
     expect(HubToHost.parse({ type: "stop" })).toEqual({ type: "stop" });
     expect(HostToHub.parse({ type: "state", connected: [1], waiting: [{ hubId: 1, questions: 2 }], busy: false })).toBeTruthy();
     expect(HostToHub.safeParse({ type: "usage", tokensIn: -1, tokensOut: 0, cost: 0 }).success).toBe(false);

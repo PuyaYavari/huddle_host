@@ -101,7 +101,7 @@ describe("the overview (decisions 1, 2, 13)", () => {
 describe("topics (decisions 4, 7, 14)", () => {
   it("has Feature order and Future; the owner's message reaches the lead first, with the recent history", () => {
     seed();
-    const r = planning.handle({ id: 1, name: "Puya", role: "owner" } as never, { type: "planning.topics", id: "x" } as never) as { topics: { subject: string; id: number }[] };
+    const r = planning.handle({ id: 1, name: "Alice", role: "owner" } as never, { type: "planning.topics", id: "x" } as never) as { topics: { subject: string; id: number }[] };
     expect(r.topics.map((t) => t.subject).sort()).toEqual(["Feature order", "Future of the project"]);
     const future = r.topics.find((t) => t.subject === "Future of the project")!.id;
     planning.ownerWrites(future, "Should we release in spring?");
@@ -123,9 +123,9 @@ describe("topics (decisions 4, 7, 14)", () => {
     const a = planning.open({ feature: "mod/0008" }, "owner");
     expect(planning.open({ feature: "mod/0008" }, "owner")).toBe(a);
     expect(planning.topicFull(a).topic.subject).toBe("mod/0008 Offline life");
-    const b = planning.leadOpen("Does 0008 need 0006?", undefined, "Adrian's answer on Q12 suggests it", "Adrian says villagers hide in safe districts at night.");
+    const b = planning.leadOpen("Does 0008 need 0006?", undefined, "Bob's answer on Q12 suggests it", "Bob says villagers hide in safe districts at night.");
     const t = planning.topicFull(b);
-    expect(t.topic).toMatchObject({ startedBy: "lead", why: "Adrian's answer on Q12 suggests it", lastFrom: "lead" });
+    expect(t.topic).toMatchObject({ startedBy: "lead", why: "Bob's answer on Q12 suggests it", lastFrom: "lead" });
     expect(toOwner.at(-1)).toMatchObject({ type: "planning.message", topic: { id: b } });
   });
 
@@ -193,14 +193,14 @@ describe("reorder (decision 7)", () => {
   it("shows the new order at once, writes it in the order topic and asks the lead to put it in the docs", () => {
     seed();
     planning.setPlanOrder(["mod/0007", "mod/0008"]);
-    planning.reorder(["mod/0008", "mod/0007"], "Puya");
+    planning.reorder(["mod/0008", "mod/0007"], "Alice");
     expect(planning.overview().order).toEqual(["mod/0008", "mod/0007"]);
     expect(lead.at(-1)!.priority).toBe("high");
     expect(lead.at(-1)!.text).toContain("Before:\n1. mod/0007 Brain\n2. mod/0008 Offline life");
     const order = planning.topicList().find((t) => t.subject === "Feature order")!;
-    expect(planning.topicFull(order.id).messages[0]!.text).toContain("Puya reordered the plan:\n1. mod/0008 Offline life");
-    expect(() => planning.reorder(["mod/0008", "nope"], "Puya")).toThrow(/unknown features: nope/);
-    expect(() => planning.reorder(["mod/0008", "mod/0008"], "Puya")).toThrow(/twice/);
+    expect(planning.topicFull(order.id).messages[0]!.text).toContain("Alice reordered the plan:\n1. mod/0008 Offline life");
+    expect(() => planning.reorder(["mod/0008", "nope"], "Alice")).toThrow(/unknown features: nope/);
+    expect(() => planning.reorder(["mod/0008", "mod/0008"], "Alice")).toThrow(/twice/);
   });
 });
 
@@ -259,17 +259,17 @@ describe("the owner's questions by feature (product 0003 decision 10)", () => {
   it("groups open and answered questions by feature, in plan order, General last", () => {
     seed();
     planning.setPlanOrder(["mod/0008", "mod/0007"]);
-    const adrian = store.redeemInvite(store.createInvite({ name: "Adrian", role: "developer" }, new Date()).code, new Date());
-    if (!("developer" in adrian)) throw new Error("no developer");
+    const bob = store.redeemInvite(store.createInvite({ name: "Bob", role: "developer" }, new Date()).code, new Date());
+    if (!("developer" in bob)) throw new Error("no developer");
     desk.ask({ topic: LIFE, text: "Sleep?", options: ["Yes", "No"], createdBy: "lead" });
-    const b = desk.requestBatch(adrian.developer.id)!;
+    const b = desk.requestBatch(bob.developer.id)!;
     const sleep = b.questions.find((q) => q.text === "Sleep?")!;
-    desk.submit(adrian.developer.id, b.batchId, [{ questionId: sleep.id, kind: "answer", choices: [0] }], true);
+    desk.submit(bob.developer.id, b.batchId, [{ questionId: sleep.id, kind: "answer", choices: [0] }], true);
     desk.ask({ topic: "general", text: "Tabs?", options: ["Yes", "No"], createdBy: "lead" });
     desk.ask({ topic: BRAIN, text: "Brain?", options: ["Yes", "No"], createdBy: "lead" });
     const groups = planning.questionsByFeature();
     expect(groups.map((x) => x.key)).toEqual(["mod/0008", "mod/0007", null]);
-    expect(groups[0]).toMatchObject({ name: "mod/0008 Offline life", unanswered: [], answered: [{ text: "Sleep?", by: "Adrian", answer: expect.stringContaining("Yes") }] });
+    expect(groups[0]).toMatchObject({ name: "mod/0008 Offline life", unanswered: [], answered: [{ text: "Sleep?", by: "Bob", answer: expect.stringContaining("Yes") }] });
     expect(groups[1]!.unanswered.map((q) => q.text)).toEqual(["Brain?"]);
     expect(groups[2]).toMatchObject({ name: "General", unanswered: [{ text: "Tabs?" }] });
   });
@@ -302,8 +302,8 @@ describe("the protocol (decision 11)", () => {
   });
 
   it("everyone gets the overview and its changes; planning is the owner's", async () => {
-    const dev = await joinAs("Adrian", "developer");
-    const owner = await joinAs("Puya", "owner");
+    const dev = await joinAs("Bob", "developer");
+    const owner = await joinAs("Alice", "owner");
     seed();
     expect((await dev.request({ type: "overview.get" }, "overview")).features).toHaveLength(4);
     planning.setFeature({ key: "mod/0008", level: "project", parent: "product/0003", name: "Offline life", status: "Agreed", description: "d", milestones: [], docs: [LIFE] });

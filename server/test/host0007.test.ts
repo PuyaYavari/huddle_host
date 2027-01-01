@@ -21,7 +21,7 @@ const pass = (p: Partial<Pass> & { hubId: number; name: string }): string =>
 
 describe("the pass (hub 0001 decision 2)", () => {
   it("verifies a signed pass, and refuses a changed, wrongly signed or expired one", () => {
-    const p: Pass = { hubId: 3, name: "Adrian", role: "developer", exp: Date.now() + 1000 };
+    const p: Pass = { hubId: 3, name: "Bob", role: "developer", exp: Date.now() + 1000 };
     const s = signPass(p, key);
     expect(verifyPass(s, key)).toEqual(p);
     const [body, sig] = s.split(".");
@@ -68,11 +68,11 @@ describe("a host behind the hub (host 0007)", () => {
   });
 
   it("signs in whoever the pass names, whatever the token, keyed by the hub's id", async () => {
-    const c = await connect(pass({ hubId: 7, name: "Adrian" }));
+    const c = await connect(pass({ hubId: 7, name: "Bob" }));
     c.hello("anything");
     const w = await c.next("welcome");
-    expect(w.developer).toEqual({ name: "Adrian", role: "developer" });
-    const d = store.developers().find((x) => x.name === "Adrian")!;
+    expect(w.developer).toEqual({ name: "Bob", role: "developer" });
+    const d = store.developers().find((x) => x.name === "Bob")!;
     expect(store.hubIdOf(d.id)).toBe(7);
     c.close();
     await c.closed;
@@ -84,12 +84,12 @@ describe("a host behind the hub (host 0007)", () => {
   });
 
   it("links an adopted host's existing developer by name (hub 0001 decision 6)", async () => {
-    const { code } = store.createInvite({ name: "Puya", role: "owner" }, new Date());
+    const { code } = store.createInvite({ name: "Alice", role: "owner" }, new Date());
     const r = store.redeemInvite(code, new Date());
     if (!r.ok) throw new Error();
-    const id = desk.ask({ topic: "general", text: "Kept for Puya?", options: ["A", "B"] });
+    const id = desk.ask({ topic: "general", text: "Kept for Alice?", options: ["A", "B"] });
     expect(id).toBeGreaterThan(0);
-    const c = await connect(pass({ hubId: 1, name: "puya", role: "owner" }));
+    const c = await connect(pass({ hubId: 1, name: "alice", role: "owner" }));
     c.hello("x");
     await c.next("welcome");
     expect(store.hubIdOf(r.developer.id)).toBe(1);
@@ -100,16 +100,16 @@ describe("a host behind the hub (host 0007)", () => {
     const j = await connect(pass({ hubId: 2, name: "New" }));
     j.join("ABCD-EFGH");
     expect((await j.next("refused")).message).toMatch(/join at the hub/);
-    const o = await connect(pass({ hubId: 1, name: "Puya", role: "owner" }));
+    const o = await connect(pass({ hubId: 1, name: "Alice", role: "owner" }));
     o.hello("x");
     await o.next("welcome");
     expect((await o.request({ type: "invite.create", name: "Z", role: "developer" }, "error")).message).toMatch(/at the hub/);
-    expect((await o.request({ type: "developer.revoke", developer: "Puya" }, "error")).message).toMatch(/at the hub/);
+    expect((await o.request({ type: "developer.revoke", developer: "Alice" }, "error")).message).toMatch(/at the hub/);
   });
 
   it("closes a person's connection when the hub says so, and reports who is here and what waits", async () => {
     desk.ask({ topic: "general", text: "Q1?", options: ["A", "B"] });
-    const a = await connect(pass({ hubId: 4, name: "Adrian" }));
+    const a = await connect(pass({ hubId: 4, name: "Bob" }));
     a.hello("x");
     await a.next("welcome");
     const s = host.hubState();
@@ -124,10 +124,10 @@ describe("a host behind the hub (host 0007)", () => {
   });
 
   it("uses the pass for the local flag: the hub's own computer gets the codebase itself", async () => {
-    const c = await connect(pass({ hubId: 1, name: "Puya", role: "owner", local: true }));
+    const c = await connect(pass({ hubId: 1, name: "Alice", role: "owner", local: true }));
     c.hello("x");
     expect((await c.next("welcome")).local).toEqual({ codebase });
-    const r = await connect(pass({ hubId: 2, name: "Adrian" }));
+    const r = await connect(pass({ hubId: 2, name: "Bob" }));
     r.hello("x");
     expect((await r.next("welcome")).local).toBeUndefined();
   });
@@ -140,7 +140,7 @@ describe("a host behind the hub (host 0007)", () => {
     const url = `http://127.0.0.1:${port}/git/root/info/refs?service=git-upload-pack`;
     const auth = `Basic ${Buffer.from("x:hubtoken").toString("base64")}`;
     expect((await fetch(url, { headers: { authorization: auth } })).status).toBe(401);
-    const ok = await fetch(url, { headers: { authorization: auth, [PASS_HEADER]: pass({ hubId: 2, name: "Adrian" }) } });
+    const ok = await fetch(url, { headers: { authorization: auth, [PASS_HEADER]: pass({ hubId: 2, name: "Bob" }) } });
     expect(ok.status).toBe(200);
   });
 });
@@ -195,7 +195,7 @@ describe("huddle-host start --hub (host 0007)", () => {
     });
     child.send({ type: "init", key: key.toString("base64"), projectId: "test", settings: { builder: true } });
     const ready = (await waitFor("ready")) as Extract<HostToHub, { type: "ready" }>;
-    const c = await TestClient.connect(`ws://127.0.0.1:${ready.port}/ws`, { headers: { [PASS_HEADER]: pass({ hubId: 9, name: "Puya", role: "owner" }) } });
+    const c = await TestClient.connect(`ws://127.0.0.1:${ready.port}/ws`, { headers: { [PASS_HEADER]: pass({ hubId: 9, name: "Alice", role: "owner" }) } });
     c.hello("x");
     await c.next("welcome");
     const state = (await new Promise<HostToHub>((resolve) => {

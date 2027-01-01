@@ -1,6 +1,6 @@
 # PC-only work
 
-**Status:** Done (2027-01-01; confirmed by Puya on the phone); agreed 2027-01-01; broken down from product 0005 on 2027-01-01) · **Project:** host (`host/`)
+**Status:** Done (2027-01-01; confirmed by the owner on the phone); agreed 2027-01-01; broken down from product 0005 on 2027-01-01) · **Project:** host (`host/`)
 **Related:** hub 0002 Phones, client 0007 Mobile
 **Product feature:** [0005 Mobile app](../../../features/0005-mobile-app/README.md)
 
@@ -8,7 +8,7 @@
 The host side of phones: it knows whether each person is on a phone or a PC, holds work that needs a PC, tells the lead, and hands questions on as usual.
 
 ## Carried over from product 0005
-- **The lead knows who is on a phone** (Puya's requirement; decision 8): the device kind of each connection comes with the hub's pass, and the lead's events say when someone is on the phone or back on the PC.
+- **The lead knows who is on a phone** (the owner's requirement; decision 8): the device kind of each connection comes with the hub's pass, and the lead's events say when someone is on the phone or back on the PC.
 - **PC-only work by kind** (decision 8): commands, trying a build and recommended changes always need a PC, and the host holds them for a PC by itself; a question gets `needsPc` with a short reason from the lead when answering needs the codebase or the game.
 - **Waiting for the PC** (decision 9): PC-only work meant for someone on the phone is kept as "waiting for your PC"; a question is handed on to a developer on a PC when the hand-on time runs out, as today; a command meant for a specific person stays theirs.
 - **Telling the person** (decision 10): a "Waiting for your PC" list for the phone (what and why), the PC app opening on what waited; the host gives the hub what it needs for the "needs your PC" notification.
@@ -21,7 +21,7 @@ The host side of phones: it knows whether each person is on a phone or a PC, hol
 |---|---|---|
 | 1 | **`needsPc: "<reason>"` on `ask`**: an optional short reason shown to the person (e.g. "run the game and check the pottery wheel"). The lead's instructions say to use it only when answering needs the codebase, the game or a build on the person's machine; reading docs or deciding doesn't. Dropped: a yes/no flag | Recommended and chosen (2027-01-01); the "Waiting for your PC" list can say why |
 | 2 | **PC work always waits; no override.** `client_command` (and a build to try) for someone on the phone returns "held until <name> is on a PC" at once; the lead carries on and gets an event when it runs. Dropped: the lead picking another person on a PC | Recommended and chosen (2027-01-01); simple and predictable |
-| 3 | **The lead hears each switch as a low-priority event** ("Adrian is on the phone (PC work for him waits)", "Adrian is back on his PC: 2 things waited"), and the online list shows each person's device. Low priority, so a switch doesn't start a turn by itself. Dropped: only the online list | Recommended and chosen (2027-01-01) |
+| 3 | **The lead hears each switch as a low-priority event** ("the developer is on the phone (PC work for them waits)", "the developer is back on their PC: 2 things waited"), and the online list shows each person's device. Low priority, so a switch doesn't start a turn by itself. Dropped: only the online list | Recommended and chosen (2027-01-01) |
 | 4 | **Held work stays in its own rows with a held state**: commands get `waiting_for_pc`; questions keep `needs_pc` and are left out of batches for a phone. When the person's PC connects, held commands are sent and their batch includes the `needsPc` questions. A restart keeps them. Dropped: a separate held-work table | Recommended and chosen (2027-01-01) |
 | 5 | **For notifications the host reports events to the hub over IPC** (a batch ready for someone, PC work waiting for someone, an approval waiting, a Planning reply or proposal); the hub decides who gets a push | Follows hub 0002 decision 7 |
 | 6 | **A `waitingForPc` list in the status the host already sends**: each item has its kind (command, build, question), title, reason and since. The phone shows it as "Waiting for your PC"; the PC app shows the banner from it when it takes over. Protocol 2.1 adds it as an optional field, so 0.4 apps ignore it. Dropped: separate messages per item | Recommended and chosen (2027-01-01) |
