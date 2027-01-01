@@ -202,6 +202,9 @@ describe("the build queue (decision 7)", () => {
     expect(ra).toMatchObject({ state: "done", exitCode: 0, tail: "A" });
     expect(rb).toMatchObject({ state: "done", exitCode: 3, tail: "B" });
     expect(rc.state).toBe("cancelled");
+    // A finished job carries the end of its output, so the owner sees why it failed (client 0008 decision 7).
+    const after = await owner.request({ type: "jobs.list" }, "jobs");
+    expect(after.jobs.find((j) => j.id === b.jobId)).toMatchObject({ exitCode: 3, tail: "B" });
     const { c: dev } = await joinAs("Bob");
     expect((await dev.request({ type: "jobs.list" }, "error")).code).toBe("not_allowed");
   });

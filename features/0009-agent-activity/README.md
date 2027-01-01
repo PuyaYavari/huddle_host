@@ -29,6 +29,7 @@ A new migration: `agent_runs` (id, agent, feature, started_at, ended_at, input_t
 - **`agent.ts`**: `Turn.onStep` is called for each tool call the SDK reports (the builder's subagents too).
 - **`coordinator.ts`**: each lead and builder run is recorded with its share of the usage; `ask_lead`, `request_approval` and `report_done` set "waiting for …"; `report_progress` keeps a note; `report_done` notifies "built" (to everyone on the project: the lead then asks one person to try it); three failed builds in a row, a builder stopping without being done, or a usage-limit pause notify "stopped" to owners.
 - **`host.ts`** sends `agents` in the status (at most once a second while they change); **`cli.ts`** wires it up and passes `activity` to the hub with the state.
+- `jobs.list` also sends the last 60 lines of each finished job's output (`tail`, `lastLines` in `jobs.ts`) for the owner's Build tab (client 0008 decision 7).
 - Tests: `test/activity.test.ts` (plain words and scrubbing, status, details for developers and owners, 7-day retention, a scripted builder through the coordinator).
 
 ## Open questions

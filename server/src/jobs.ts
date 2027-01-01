@@ -88,7 +88,7 @@ export class BuildQueue implements HostExtension {
     return { jobId, position, done };
   }
 
-  list(): { id: number; queuedBy: "lead" | "builder"; what: string; state: "waiting" | "running" | "done" | "cancelled"; queuedAt: string; exitCode: number | null }[] {
+  list(): { id: number; queuedBy: "lead" | "builder"; what: string; state: "waiting" | "running" | "done" | "cancelled"; queuedAt: string; exitCode: number | null; tail?: string }[] {
     return (this.db.prepare("SELECT * FROM build_jobs ORDER BY id DESC LIMIT 30").all() as Row[]).reverse().map((r) => ({
       id: Number(r.id),
       queuedBy: r.queued_by as "lead" | "builder",
@@ -96,6 +96,7 @@ export class BuildQueue implements HostExtension {
       state: r.state as "waiting" | "running" | "done" | "cancelled",
       queuedAt: String(r.queued_at),
       exitCode: r.exit_code == null ? null : Number(r.exit_code),
+      ...(r.tail ? { tail: lastLines(String(r.tail)) } : {}),
     }));
   }
 
@@ -204,4 +205,10 @@ export class BuildQueue implements HostExtension {
   stop(): void {
     if (this.running) killTree(this.running.child);
   }
+}
+
+/** The end of a job's output for the owner's Build tab: the last 60 lines, at most 8000 characters. */
+export function lastLines(text: string, lines = 60, max = 8000): string {
+  const end = text.replace(/\s+$/, "").split(/\r?\n/).slice(-lines).join("\n");
+  return end.length > max ? end.slice(-max) : end;
 }

@@ -622,6 +622,8 @@ export const JobEntry = z.object({
   state: z.enum(["waiting", "running", "done", "cancelled"]),
   queuedAt: z.iso.datetime(),
   exitCode: z.number().int().nullable(),
+  /** 2.2: the last lines of a finished job's output, so an owner can see why it failed (client 0008 decision 7). */
+  tail: z.string().max(8000).optional(),
 });
 export const Jobs = z.object({ type: z.literal("jobs"), id, replyTo, jobs: z.array(JobEntry) });
 
