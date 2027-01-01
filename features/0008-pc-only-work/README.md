@@ -51,3 +51,4 @@ Migration: questions get `needs_pc` (the reason, or null); commands get the flag
 | Commit | Date | Release | What |
 |---|---|---|---|
 | [61b7cf9](https://github.com/PuyaYavari/huddle_host/commit/61b7cf9d8b8c93a153a16d45a6ab16f456376159) | 2027-01-01 | | PC-only work: device, needsPc, held commands, waitingForPc, lead events, notify; protocol 2.1 |
+| [afe0c1d](https://github.com/PuyaYavari/huddle_host/commit/afe0c1d8803bc50758960c4e439bdcf5528161ee) | 2027-01-01 | | Status refresh on question changes; PC-waiting counts to the hub (for client 0007) |
