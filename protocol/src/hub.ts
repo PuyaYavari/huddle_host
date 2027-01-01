@@ -32,6 +32,8 @@ export const Pass = z.object({
   exp: z.number().int(),
   /** The connection comes from the hub's own computer (host 0004 decision 10 behind the hub). */
   local: z.boolean().optional(),
+  /** 2.1: the device the person connects from (product 0005 decision 8); absent means a PC. */
+  device: z.enum(["pc", "phone"]).optional(),
 });
 export type Pass = z.infer<typeof Pass>;
 
@@ -103,6 +105,18 @@ export const HostToHub = z.discriminatedUnion("type", [
   z.object({ type: z.literal("usage"), tokensIn: z.number().int().nonnegative(), tokensOut: z.number().int().nonnegative(), cost: z.number().nonnegative() }),
   /** This host's lead hit the usage limit. */
   z.object({ type: z.literal("limit"), reason: z.string().max(500), until: z.number().int() }),
+  /**
+   * 2.1: something to tell people on their phones (hub 0002 decision 7, host 0008 decision 5);
+   * the hub decides who gets a push. New questions come from the waiting counts in `state`.
+   */
+  z.object({
+    type: z.literal("notify"),
+    hubIds: z.array(PersonId).min(1).max(200),
+    kind: z.enum(["pc", "approval", "planning"]),
+    text: z.string().min(1).max(300),
+    /** Where tapping it leads in the app (client 0007 decision 3), e.g. a Planning topic id. */
+    topicId: z.number().int().positive().optional(),
+  }),
   /** Stopping: what it still waits for (host 0007 decision 1). */
   z.object({ type: z.literal("stopping"), waitingFor: z.array(z.enum(["lead", "builder"])) }),
 ]);

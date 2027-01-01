@@ -10,7 +10,7 @@ export * from "./hub.js";
 
 /** "major.minor". A different major refuses the connection; a newer minor only adds. */
 /** 2.0: the hub (product 0004): apps talk to the hub, hosts sit behind it (decision 22). */
-export const PROTOCOL_VERSION = "2.0";
+export const PROTOCOL_VERSION = "2.1";
 
 /** The host checks a client's version when it says hello or joins (decision 7). */
 export function checkVersion(
@@ -42,7 +42,23 @@ const Version = z.string().regex(/^\d+\.\d+$/);
 
 /** "stopping": finishing the current work before it stops (host 0007 decision 1). */
 export const HostState = z.enum(["running", "paused", "stopping", "shutting_down"]);
-export const OnlineDeveloper = z.object({ name: DeveloperName, role: Role });
+/** The kind of device a connection comes from (product 0005 decision 8; the hub's pass says). */
+export const Device = z.enum(["pc", "phone"]);
+export type Device = z.infer<typeof Device>;
+
+export const OnlineDeveloper = z.object({ name: DeveloperName, role: Role, device: Device.optional() });
+
+/** Something that waits for this person's PC (product 0005 decision 10, host 0008 decision 6). */
+export const WaitingForPc = z.object({
+  kind: z.enum(["command", "question"]),
+  title: z.string().max(300),
+  /** Why it needs the PC (the lead's needsPc reason, or the command's why). */
+  reason: z.string().max(500),
+  since: z.iso.datetime(),
+  /** Kept for this person (true) or open to anyone on a PC (false). */
+  yours: z.boolean(),
+});
+export type WaitingForPc = z.infer<typeof WaitingForPc>;
 
 // ---- questions and answers (host 0002) -------------------------------------
 
@@ -372,6 +388,8 @@ export const Status = z.object({
   /** Why the host is paused (e.g. the usage limit, product decision 25). */
   reason: z.string().max(500).optional(),
   online: z.array(OnlineDeveloper),
+  /** 2.1: what waits for this person's PC; present when anything does (host 0008 decision 6). */
+  waitingForPc: z.array(WaitingForPc).max(50).optional(),
 });
 
 export const Welcome = z.object({

@@ -5,7 +5,7 @@
 import { EventEmitter } from "node:events";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
-import type { AnswerInput, AnswerView, HostMessage, QuestionView, WithoutId } from "@huddle/protocol";
+import type { AnswerInput, AnswerView, Device, HostMessage, QuestionView, WithoutId } from "@huddle/protocol";
 import type { Developer, Store } from "./store.js";
 
 export const BATCH_SIZE = 4; // product decision 23
@@ -38,6 +38,8 @@ export interface AskSpec {
   dependsOn?: number[];
   /** A developer's name: the question is for them only and waits for them (host 0002 decision 16). */
   for?: string;
+  /** Answering needs the codebase, the game or a build: why (host 0008 decision 1). Never batched for a phone. */
+  needsPc?: string;
   createdBy?: string;
 }
 
@@ -79,6 +81,8 @@ interface QuestionRow {
   batch_id: number | null;
   created_at: string;
   opened_at: string | null;
+  /** Why answering needs a PC (host 0008 decision 1), or null. */
+  needs_pc: string | null;
 }
 
 export interface DeskOptions {
@@ -103,6 +107,7 @@ export class Desk extends EventEmitter<DeskEvents> {
   private readonly now: () => Date;
   private notify: Notify = () => {};
   private isOnline: (developerId: number) => boolean = () => false;
+  private deviceOf: (developerId: number) => Device | null = () => null;
   private claimerCache = new Map<string, { mtimeMs: number; names: string[] }>();
 
   constructor(options: DeskOptions) {
@@ -115,9 +120,14 @@ export class Desk extends EventEmitter<DeskEvents> {
   }
 
   /** The Host connects the desk to its clients. */
-  attach(notify: Notify, isOnline: (developerId: number) => boolean): void {
+  attach(notify: Notify, isOnline: (developerId: number) => boolean, deviceOf?: (developerId: number) => Device | null): void {
     this.notify = notify;
     this.isOnline = isOnline;
+    if (deviceOf) this.deviceOf = deviceOf;
+  }
+
+  private onPhone(developerId: number): boolean {
+    return this.deviceOf(developerId) === "phone";
   }
 
   private get db() {
@@ -147,10 +157,10 @@ export class Desk extends EventEmitter<DeskEvents> {
       const now = this.iso();
       const res = this.db
         .prepare(
-          `INSERT INTO questions (topic_id, text, options, multi_select, group_key, state, for_id, created_by, created_at)
-           VALUES (?, ?, ?, ?, ?, 'held', ?, ?, ?)`,
+          `INSERT INTO questions (topic_id, text, options, multi_select, group_key, state, for_id, needs_pc, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, 'held', ?, ?, ?, ?)`,
         )
-        .run(topicId, text, JSON.stringify(options), spec.multiSelect ? 1 : 0, spec.group ?? null, forDev?.id ?? null, spec.createdBy ?? "lead", now);
+        .run(topicId, text, JSON.stringify(options), spec.multiSelect ? 1 : 0, spec.group ?? null, forDev?.id ?? null, spec.needsPc?.trim() || null, spec.createdBy ?? "lead", now);
       const qid = Number(res.lastInsertRowid);
       for (const d of deps) this.db.prepare("INSERT INTO question_links (question_id, depends_on) VALUES (?, ?)").run(qid, d);
       this.log("asked", null, qid, text);
@@ -557,8 +567,48 @@ export class Desk extends EventEmitter<DeskEvents> {
     return { count: c.length, topics: new Set(c.map((q) => q.topic_id)).size };
   }
 
+  /**
+   * The batch follows its person to the phone without the questions that need a PC (product 0005
+   * decision 19): those leave the batch and stay kept for them until their PC is back (or the hand-on time).
+   */
+  private keepPcQuestions(developerId: number): void {
+    const batch = this.activeBatchRow(developerId);
+    if (!batch) return;
+    const pc = this.batchQuestionIds(batch.id).map((id) => this.question(id)).filter((q) => q.needs_pc);
+    if (pc.length === 0) return;
+    this.store.transaction(() => {
+      for (const q of pc) {
+        this.db.prepare("UPDATE batch_questions SET removed = 1 WHERE batch_id = ? AND question_id = ?").run(batch.id, q.id);
+        this.reroute(q.id, null, q.context_note ?? "", developerId);
+      }
+      if (this.batchQuestionIds(batch.id).length === 0) this.db.prepare("UPDATE batches SET withdrawn_at = ? WHERE id = ?").run(this.iso(), batch.id);
+    });
+    this.changed();
+  }
+
+  /**
+   * What waits for this person's PC (host 0008 decision 6): open questions that need a PC and
+   * that they could get, kept-for-them ones first.
+   */
+  waitingForPc(developerId: number): { questionId: number; title: string; reason: string; since: string; yours: boolean }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM questions q WHERE q.state = 'open' AND q.needs_pc IS NOT NULL AND (q.target_id IS NULL OR q.target_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM question_excludes e WHERE e.question_id = q.id AND e.developer_id = ?)`,
+      )
+      .all(developerId, developerId) as unknown as QuestionRow[];
+    return this.rank(developerId, rows).map((q) => ({
+      questionId: q.id,
+      title: q.text.length > 300 ? `${q.text.slice(0, 297)}...` : q.text,
+      reason: q.needs_pc!,
+      since: q.opened_at ?? q.created_at,
+      yours: q.target_id === developerId,
+    }));
+  }
+
   /** Everything owed to someone who just connected: their open batch, collisions, replies, the waiting count. */
   connected(developer: Developer): void {
+    if (this.onPhone(developer.id)) this.keepPcQuestions(developer.id);
     const batch = this.activeBatch(developer.id);
     if (batch) this.notify(developer.id, batch);
     const pending = this.db.prepare("SELECT * FROM collisions WHERE state != 'settled'").all() as Row[];
@@ -610,7 +660,8 @@ export class Desk extends EventEmitter<DeskEvents> {
       }
       const kept = this.db.prepare("SELECT * FROM questions WHERE state = 'open' AND target_id IS NOT NULL").all() as unknown as QuestionRow[];
       for (const q of kept) {
-        if (this.isOnline(q.target_id!)) continue;
+        // On the phone, a question that needs a PC counts them as away (host 0008 / product 0005 decision 9).
+        if (this.isOnline(q.target_id!) && !(q.needs_pc && this.onPhone(q.target_id!))) continue;
         if (q.for_id === q.target_id) continue; // addressed to them: only the owner hands it on (host 0002 decision 16)
         if (now - Date.parse(q.target_since ?? q.opened_at ?? q.created_at) < this.handOnMs) continue;
         const name = this.store.developerById(q.target_id!)!.name;
@@ -694,6 +745,10 @@ export class Desk extends EventEmitter<DeskEvents> {
            AND NOT EXISTS (SELECT 1 FROM question_excludes e WHERE e.question_id = q.id AND e.developer_id = ?)`,
       )
       .all(developerId, developerId) as unknown as QuestionRow[];
+    return this.rank(developerId, this.onPhone(developerId) ? rows.filter((q) => !q.needs_pc) : rows);
+  }
+
+  private rank(developerId: number, rows: QuestionRow[]): QuestionRow[] {
     const now = this.now().getTime();
     const overdue = (q: QuestionRow) => now - Date.parse(q.opened_at ?? q.created_at) > this.ageLimitMs;
     const rank = (q: QuestionRow) =>

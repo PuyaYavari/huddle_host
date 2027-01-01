@@ -553,7 +553,7 @@ export class Coordinator {
       {
         name: "ask",
         description:
-          "Add a question for the developers (host 0002). The FIRST option is the recommended one. Use the same `group` for related questions of one topic so they're delivered together (up to 4). Put question ids it depends on in `dependsOn`: it's held until they're answered, then you review it. topic: the feature document's path in the codebase, or \"general\". For a question only one developer can answer (e.g. about something they did), set `for` to their name: it waits for them and nobody else gets it (don't write \"for X\" in the text instead).",
+          "Add a question for the developers (host 0002). The FIRST option is the recommended one. Use the same `group` for related questions of one topic so they're delivered together (up to 4). Put question ids it depends on in `dependsOn`: it's held until they're answered, then you review it. topic: the feature document's path in the codebase, or \"general\". For a question only one developer can answer (e.g. about something they did), set `for` to their name: it waits for them and nobody else gets it (don't write \"for X\" in the text instead). If answering needs a PC with the codebase (running the game, a build, looking at their local result), set `needsPc` to a short reason shown to them (e.g. \"run the game and check the pottery wheel\"): it's never given to someone on their phone.",
         schema: {
           topic: z.string(),
           text: z.string(),
@@ -562,9 +562,10 @@ export class Coordinator {
           group: z.string().optional(),
           dependsOn: z.array(z.number().int()).optional(),
           for: z.string().optional(),
+          needsPc: z.string().optional(),
         },
         handler: async (a) => {
-          const id = d.ask({ topic: String(a.topic), text: String(a.text), options: opts(a.options), multiSelect: Boolean(a.multiSelect), ...(a.group ? { group: String(a.group) } : {}), ...(a.dependsOn ? { dependsOn: a.dependsOn as number[] } : {}), ...(a.for ? { for: String(a.for) } : {}), createdBy: "lead" });
+          const id = d.ask({ topic: String(a.topic), text: String(a.text), options: opts(a.options), multiSelect: Boolean(a.multiSelect), ...(a.group ? { group: String(a.group) } : {}), ...(a.dependsOn ? { dependsOn: a.dependsOn as number[] } : {}), ...(a.for ? { for: String(a.for) } : {}), ...(a.needsPc ? { needsPc: String(a.needsPc) } : {}), createdBy: "lead" });
           return `Q${id} added (${d.questionInfo(id).state})`;
         },
       },
@@ -747,6 +748,7 @@ export class Coordinator {
               ...(a.commit ? { commit: String(a.commit) } : {}),
               ...(a.builderQuestionId ? { builderRequest: Number(a.builderQuestionId) } : {}),
             });
+            if (commands.isHeld(id)) return `command ${id} is held until ${a.developer} is on a PC (they're on their phone); it runs then, and the result comes as an event. Carry on meanwhile.`;
             return `command ${id} sent to ${a.developer}; the result comes as an event`;
           },
         },
@@ -997,6 +999,7 @@ Several developers work on this codebase through Huddle: they answer question ba
 
 - Follow the codebase's CLAUDE.md for the development process. Where it says to ask the user (e.g. with AskUserQuestion), use the \`ask\` tool instead: the first option is the recommended one; group related questions of one topic with the same \`group\` (about 4 per batch); link a question to the earlier questions it depends on with \`dependsOn\`.
 - The topic of a question is the feature document it belongs to (its path), or "general".
+- People may be on their phone (the Huddle mobile app, no codebase): events tell you when someone switches, and read_queue/the online list show each person's device. A phone can't run commands or try builds: those wait for the person's PC by themselves. Mark a question \`needsPc\` (with a short reason) only when answering needs the codebase, the game or a build on their machine; reading the docs or deciding doesn't.
 - You own the docs (Markdown files) and huddle.json at the codebase root, nothing else. The builder owns the code. Never edit code; tell the builder instead.
 - huddle.json is Huddle's shared settings for this codebase: \`commands\` (named commands a developer's app may be asked to run: \`run\`, optional \`cwd\` and \`files\` to send back), \`requires\` (tool versions the app checks on developers' machines: java, node, python, dotnet), \`handOnMinutes\` (how long a question batch waits for its developer before it's handed on) and \`ageLimitMinutes\` (how long a question may wait before it goes ahead of the questions from a developer's own topics). Commit it with \`commit_docs\`.
 - Write every decision into the feature documents as answers arrive: the decision, why, who answered and when. Commit with \`commit_docs\` after a batch of answers is written.

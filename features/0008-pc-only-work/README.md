@@ -29,6 +29,19 @@ The host side of phones: it knows whether each person is on a phone or a PC, hol
 ## Open questions
 None.
 
+## Built (2027-01-01)
+- **Protocol 2.1:** the pass carries `device` (`pc`/`phone`, absent = PC); `OnlineDeveloper.device`; `status.waitingForPc` (kind, title, reason, since, yours), sent per person; `HostToHub` `notify` (hubIds, kind `pc`/`approval`/`planning`, text, topicId).
+- **Desk:** `ask` takes `needsPc`; a phone's candidates leave out `needs_pc` questions; a question kept for someone on the phone that needs a PC is handed on after the hand-on time as if they were away; when someone connects on the phone, the `needs_pc` questions leave their open batch and stay kept for them (`keepPcQuestions`); `waitingForPc(developerId)`.
+- **Commands:** `deviceOf` option; a command for someone on the phone is held (`held` event) and `isHeld`/`heldFor`; `releaseFor` sends held commands when the person's PC connects (`released`); cancelling a held one ends it without sending; held commands survive a restart.
+- **Host:** `deviceOf(developerId)` from the pass; `setWaitingForPc` and `refreshStatus`; a `toOwner` event for approvals and planning messages.
+- **Lead:** `needsPc` on `ask` with when to use it; `client_command` answers "held until X is on a PC"; low-priority events for phone/PC switches and held commands.
+- **CLI:** wires it all; behind the hub it sends `notify` for held commands (to that person), approvals and the lead's Planning replies and open proposals (to the owners).
+- **Tests:** `server/test/host0008.test.ts` (device in the online list, phone batches without PC questions, the batch following to the phone and the hand-on, commands held and released, held commands across a restart and cancelling one). 244 host tests pass.
+
+### Differences from the documents
+- **A held command is a flag, not a new state** (decision 4 said state `waiting_for_pc`): `commands.state` has a CHECK constraint SQLite can't alter, so held commands keep state `sent` with `waiting_for_pc = 1`. Same behaviour: in its own row, survives a restart.
+- **No push for a `needsPc` question** kept for someone on the phone; pushes for PC work come from held commands. Their "Waiting for your PC" list shows the questions.
+
 ## Database
 Migration: questions get `needs_pc` (the reason, or null); commands get the state `waiting_for_pc`. Nothing else changes; held work survives a restart (decision 4).
 

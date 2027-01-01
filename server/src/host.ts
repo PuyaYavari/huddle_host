@@ -14,6 +14,8 @@ import {
   PROTOCOL_VERSION,
   verifyPass,
   type Pass,
+  type Device,
+  type WaitingForPc,
   type ClientMessage,
   type HostMessage,
   type RefusedReason,
@@ -95,6 +97,8 @@ export interface ApprovalHandler {
 export interface HostEvents {
   online: [developer: Developer];
   offline: [developer: Developer];
+  /** A message for the project's owners (approvals, planning), e.g. for phone notifications (host 0008 decision 5). */
+  toOwner: [message: WithoutId<HostMessage>];
 }
 
 export class Host extends EventEmitter<HostEvents> {
@@ -137,6 +141,7 @@ export class Host extends EventEmitter<HostEvents> {
         if (conn) this.send(conn, message);
       },
       (developerId) => this.online.has(developerId),
+      (developerId) => this.deviceOf(developerId),
     );
     this.opts = {
       heartbeatMs: options.heartbeatMs ?? 15_000,
@@ -245,6 +250,24 @@ export class Host extends EventEmitter<HostEvents> {
     return isLoopback(remote) || this.listenOn.some((l) => sameAddress(l.host, remote));
   }
 
+  /** The device a connected developer uses (product 0005 decision 8): the hub's pass says; a PC otherwise. */
+  deviceOf(developerId: number): Device | null {
+    const conn = this.online.get(developerId);
+    return conn ? (conn.pass?.device ?? "pc") : null;
+  }
+
+  private waitingForPcOf: ((developerId: number) => WaitingForPc[]) | null = null;
+
+  /** What waits for each person's PC, for their status (host 0008 decision 6). */
+  setWaitingForPc(fn: (developerId: number) => WaitingForPc[]): void {
+    this.waitingForPcOf = fn;
+  }
+
+  /** Sends everyone their status again, e.g. after what waits for their PC changed. */
+  refreshStatus(): void {
+    this.broadcastStatus();
+  }
+
   /** Whether a developer is connected from the host's own computer (host 0004 decision 10). */
   isLocal(developerId: number): boolean {
     const conn = this.online.get(developerId);
@@ -305,6 +328,7 @@ export class Host extends EventEmitter<HostEvents> {
   /** Sends to every connected owner (approvals). */
   sendToOwner(message: WithoutId<HostMessage>): void {
     for (const c of this.online.values()) if (c.developer?.role === "owner") this.send(c, message);
+    this.emit("toOwner", message);
   }
 
   /** Host running, or paused e.g. at the usage limit (product decision 25). */
@@ -576,7 +600,7 @@ export class Host extends EventEmitter<HostEvents> {
       replyTo,
       developer: { name: developer.name, role: developer.role },
       ...(token ? { token } : {}),
-      status: this.statusBody(),
+      status: this.statusBody(developer.id),
       restore: this.restore(developer),
       codebase: this.codebaseName,
       ...(this.app?.latest() ? { app: { version: this.app.latest()!.version } } : {}),
@@ -655,17 +679,19 @@ export class Host extends EventEmitter<HostEvents> {
 
   // ---- sending ----------------------------------------------------------------
 
-  private statusBody() {
+  /** The status for one person: the shared part, plus what waits for their PC (2.1). */
+  private statusBody(developerId?: number) {
+    const waiting = developerId !== undefined && this.waitingForPcOf ? this.waitingForPcOf(developerId) : [];
     return {
       state: this.state,
       ...(this.stateReason ? { reason: this.stateReason } : {}),
-      online: this.onlineDevelopers().map((d) => ({ name: d.name, role: d.role })),
+      online: this.onlineDevelopers().map((d) => ({ name: d.name, role: d.role, ...(this.hubKey ? { device: this.deviceOf(d.id) ?? "pc" } : {}) })),
+      ...(waiting.length ? { waitingForPc: waiting.slice(0, 50) } : {}),
     };
   }
 
   private broadcastStatus(except?: Connection): void {
-    const body = this.statusBody();
-    for (const c of this.online.values()) if (c !== except) this.send(c, { type: "status", ...body });
+    for (const c of this.online.values()) if (c !== except && c.developer) this.send(c, { type: "status", ...this.statusBody(c.developer.id) });
   }
 
   private send(conn: Connection, message: WithoutId<HostMessage> | HostMessage): void {

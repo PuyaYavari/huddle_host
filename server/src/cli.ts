@@ -100,8 +100,27 @@ switch (command) {
     const send = (id: number, m: Record<string, unknown> & { type: string }) => host.sendTo(id, m as never);
     const jobs = new BuildQueue({ store, codebase, dataDir, log });
     // Commands for the host's own computer run in the codebase itself: in line with builds (host 0004 decision 11).
-    const commands = new CommandCenter({ store, codebase, dataDir, send, log, exclusive: (id) => (host.isLocal(id) ? jobs.hold() : null) });
+    const commands = new CommandCenter({
+      store, codebase, dataDir, send, log,
+      exclusive: (id) => (host.isLocal(id) ? jobs.hold() : null),
+      deviceOf: (id) => host.deviceOf(id),
+    });
     host.on("offline", (d) => commands.developerGone(d.id));
+    // PC-only work (host 0008): what waits for each person's PC, in their status (decision 6).
+    host.setWaitingForPc((id) => [
+      ...commands.heldFor(id).map((c) => ({ kind: "command" as const, title: c.what, reason: c.why, since: c.since, yours: true })),
+      ...desk.waitingForPc(id).map((q) => ({ kind: "question" as const, title: q.title, reason: q.reason, since: q.since, yours: q.yours })),
+    ]);
+    commands.on("held", () => host.refreshStatus());
+    commands.on("released", () => host.refreshStatus());
+    commands.on("outcome", () => host.refreshStatus());
+    const lastDevice = new Map<number, "pc" | "phone">();
+    const released = new Map<number, number>();
+    host.on("online", (d) => {
+      // On a PC: held commands go out now (decision 4). Runs before the lead hears the switch.
+      released.set(d.id, host.deviceOf(d.id) === "pc" ? commands.releaseFor(d.id) : 0);
+      host.refreshStatus();
+    });
     const recommendations = new Recommendations({ store, dataDir, send, log });
     host.use(commands);
     host.use(jobs);
@@ -139,6 +158,16 @@ switch (command) {
           : {}),
       });
       host.attachApprovals({ pending: () => coordinator!.pendingApprovals(), decide: (id, ok, note) => coordinator!.decideApproval(id, ok, note) });
+      // The lead hears phone/PC switches, low priority (host 0008 decision 3).
+      const lead = coordinator;
+      host.on("online", (d) => {
+        const now = host.deviceOf(d.id) ?? "pc";
+        const before = lastDevice.get(d.id);
+        lastDevice.set(d.id, now);
+        if (now === "phone" && before !== "phone") lead.event(`${d.name} is on their phone: commands and questions that need a PC wait for their PC.`, "low");
+        else if (now === "pc" && before === "phone") lead.event(`${d.name} is back on their PC${released.get(d.id) ? `: ${released.get(d.id)} held command(s) went to them` : ""}.`, "low");
+      });
+      commands.on("held", (c) => lead.event(`Command ${c.commandId} (${c.what}) for ${c.developer} is held until they're on a PC; it runs then.`, "low"));
       coordinator.start();
       coordinator.event("The host started. Check the feature index, the docs and the open questions (read_queue), and carry on with whatever is due.");
       log("info", `lead: ${cfg.billing === "subscription" ? "Claude subscription (claude login)" : "API key"}${cfg.model ? `, model ${cfg.model}` : ""}`);
@@ -217,6 +246,20 @@ switch (command) {
     setInterval(sendState, 2000).unref();
     host.on("online", sendState);
     host.on("offline", sendState);
+    // Phone notifications: the hub decides who gets a push (hub 0002 decision 7, host 0008 decision 5).
+    const owners = () => store.developers().filter((d) => d.role === "owner" && !d.revoked).map((d) => store.hubIdOf(d.id)).filter((h): h is number => h !== null);
+    const notify = (hubIds: number[], kind: "pc" | "approval" | "planning", text: string, topicId?: number) => {
+      if (hubIds.length && !stopping) toHub({ type: "notify", hubIds, kind, text: text.slice(0, 300), ...(topicId ? { topicId } : {}) });
+    };
+    commands.on("held", (c) => {
+      const h = store.hubIdOf(c.developerId);
+      if (h !== null) notify([h], "pc", `Needs your PC: ${c.what} (${c.why})`);
+    });
+    host.on("toOwner", (m) => {
+      if (m.type === "approval") notify(owners(), "approval", `The lead asks: ${m.what}`);
+      else if (m.type === "planning.message" && m.message.from === "lead") notify(owners(), "planning", `${m.topic.subject}: ${m.message.text}`, m.topic.id);
+      else if (m.type === "proposal.changed" && m.proposal.state === "open") notify(owners(), "planning", `Proposal: ${m.proposal.title}`, m.proposal.topicId);
+    });
     toHub({ type: "ready", port: bound[0]!.port });
     sendState();
     break;

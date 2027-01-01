@@ -304,6 +304,10 @@ const MIGRATIONS: string[] = [
   // Behind the hub (host 0007; hub 0001 decision 4): developers keyed by the hub's person id.
   `ALTER TABLE developers ADD COLUMN hub_id INTEGER;
    CREATE UNIQUE INDEX developers_hub_id ON developers(hub_id);`,
+  // PC-only work (host 0008 decision 4): a question's needsPc reason; a command held until its
+  // developer is on a PC (a flag next to state 'sent', since the state's CHECK can't be altered).
+  `ALTER TABLE questions ADD COLUMN needs_pc TEXT;
+   ALTER TABLE commands ADD COLUMN waiting_for_pc INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;

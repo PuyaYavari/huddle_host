@@ -31,6 +31,9 @@ export interface CommandEvents {
   outcome: [outcome: CommandOutcome];
   report: [info: { commandId: number; developer: string; what: string; text: string }];
   decided: [info: { commandId: number; developer: string; what: string; decision: string }];
+  /** Held until the developer is on a PC (host 0008 decision 2), or released to it. */
+  held: [info: { commandId: number; developerId: number; developer: string; what: string; why: string }];
+  released: [info: { commandId: number; developerId: number }];
 }
 
 export interface CommandCenterOptions {
@@ -40,6 +43,8 @@ export interface CommandCenterOptions {
   send: (developerId: number, message: Record<string, unknown> & { type: string }) => boolean;
   /** For a developer on the host's own computer: waits for the build queue and holds it (host 0004 decision 11); null otherwise. */
   exclusive?: (developerId: number) => Promise<() => void> | null;
+  /** The device a connected developer uses: on a phone, commands wait for their PC (host 0008 decision 2). */
+  deviceOf?: (developerId: number) => "pc" | "phone" | null;
   log?: Logger;
   now?: () => Date;
 }
@@ -55,6 +60,7 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
   private readonly log: Logger;
   private readonly now: () => Date;
   private readonly exclusive: CommandCenterOptions["exclusive"];
+  private readonly deviceOf: NonNullable<CommandCenterOptions["deviceOf"]>;
   /** Build-queue holds of commands run on the host's own computer, by command id. */
   private readonly holds = new Map<number, { developerId: number; release: (() => void) | null; cancelled: boolean }>();
 
@@ -67,8 +73,9 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
     this.log = opts.log ?? silentLogger;
     this.now = opts.now ?? (() => new Date());
     this.exclusive = opts.exclusive;
-    // Commands that were under way when the host stopped: a late result is still taken.
-    this.store.db.prepare("UPDATE commands SET state = 'lost' WHERE state IN ('sent', 'running')").run();
+    this.deviceOf = opts.deviceOf ?? (() => null);
+    // Commands that were under way when the host stopped: a late result is still taken. Held ones keep waiting.
+    this.store.db.prepare("UPDATE commands SET state = 'lost' WHERE state IN ('sent', 'running') AND waiting_for_pc = 0").run();
   }
 
   private get db() {
@@ -104,17 +111,14 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
       )
       .run(dev.id, cmd.name ?? null, cmd.run, cmd.cwd ?? null, JSON.stringify(cmd.files ?? []), commit, spec.why, spec.askedBy, spec.builderRequest ?? null, this.iso());
     const id = Number(res.lastInsertRowid);
-    const message = {
-      type: "command",
-      commandId: id,
-      ...(cmd.name ? { name: cmd.name } : {}),
-      run: cmd.run,
-      ...(cmd.cwd ? { cwd: cmd.cwd } : {}),
-      files: cmd.files ?? [],
-      commit,
-      why: spec.why,
-      ...(requires ? { requires } : {}),
-    };
+    const message = this.message(this.row(id), requires);
+    if (this.deviceOf(dev.id) === "phone") {
+      // On the phone: it waits for their PC, whoever asked (host 0008 decision 2).
+      this.db.prepare("UPDATE commands SET waiting_for_pc = 1 WHERE id = ?").run(id);
+      this.log("info", `command ${id} to ${dev.name}: held until they're on a PC (${cmd.name ?? cmd.run})`);
+      this.emit("held", { commandId: id, developerId: dev.id, developer: dev.name, what: cmd.name ?? cmd.run, why: spec.why });
+      return id;
+    }
     const waitFor = this.exclusive?.(dev.id) ?? null;
     if (waitFor) {
       // On the host's own computer: sent once no build runs, and builds wait until it ends.
@@ -142,6 +146,47 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
     return id;
   }
 
+  /** The message a client runs a command from, built from its row. */
+  private message(r: Row, requires = readShared(this.codebase).requires) {
+    return {
+      type: "command",
+      commandId: Number(r.id),
+      ...(r.name ? { name: String(r.name) } : {}),
+      run: String(r.run),
+      ...(r.cwd ? { cwd: String(r.cwd) } : {}),
+      files: JSON.parse(String(r.files)) as string[],
+      commit: String(r.commit_hash),
+      why: String(r.why),
+      ...(requires ? { requires } : {}),
+    };
+  }
+
+  /** Whether a command waits for its developer's PC. */
+  isHeld(commandId: number): boolean {
+    return Number(this.row(commandId).waiting_for_pc) === 1;
+  }
+
+  /** Commands waiting for this developer's PC, oldest first (host 0008 decision 6). */
+  heldFor(developerId: number): { commandId: number; what: string; why: string; since: string }[] {
+    return (
+      this.db.prepare("SELECT * FROM commands WHERE developer_id = ? AND waiting_for_pc = 1 AND state = 'sent' ORDER BY id").all(developerId) as Row[]
+    ).map((r) => ({ commandId: Number(r.id), what: this.what(r), why: String(r.why), since: String(r.sent_at) }));
+  }
+
+  /** The developer is on a PC now: their held commands go out, oldest first (host 0008 decision 4). */
+  releaseFor(developerId: number): number {
+    const rows = this.db.prepare("SELECT * FROM commands WHERE developer_id = ? AND waiting_for_pc = 1 AND state = 'sent' ORDER BY id").all(developerId) as Row[];
+    let sent = 0;
+    for (const r of rows) {
+      if (!this.sendTo(developerId, this.message(r))) break;
+      this.db.prepare("UPDATE commands SET waiting_for_pc = 0, sent_at = ? WHERE id = ?").run(this.iso(), Number(r.id));
+      this.log("info", `command ${String(r.id)} released to ${this.store.developerById(developerId)?.name ?? developerId}: they're on a PC`);
+      this.emit("released", { commandId: Number(r.id), developerId });
+      sent++;
+    }
+    return sent;
+  }
+
   cancel(commandId: number): void {
     const hold = this.holds.get(commandId);
     if (hold && !hold.release) {
@@ -151,6 +196,12 @@ export class CommandCenter extends EventEmitter<CommandEvents> implements HostEx
     }
     const r = this.row(commandId);
     if (r.state !== "sent" && r.state !== "running") throw new Error(`command ${commandId} isn't running (${String(r.state)})`);
+    if (Number(r.waiting_for_pc) === 1) {
+      // Never sent: it just stops waiting.
+      this.db.prepare("UPDATE commands SET waiting_for_pc = 0 WHERE id = ?").run(commandId);
+      this.finish(r, this.store.developerById(Number(r.developer_id))!, { state: "cancelled", exitCode: null, tail: "", files: [], skipped: [], error: "cancelled while waiting for their PC" });
+      return;
+    }
     this.sendTo(Number(r.developer_id), { type: "command.cancel", commandId });
     this.log("info", `command ${commandId} cancel sent`);
   }
