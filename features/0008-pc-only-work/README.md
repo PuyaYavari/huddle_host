@@ -16,16 +16,16 @@ The host side of phones: it knows whether each person is on a phone or a PC, hol
 - **Protocol 2.1** (decision 22), a minor version so 0.4 apps keep working.
 - **Testing** (decision 21): needsPc held and handed on, commands held for a PC, batches following the person.
 
+## Decisions
+| # | Decision | Why |
+|---|---|---|
+
 ## Open questions
 - The `ask` tool change (`needsPc`, reason) and how the lead is taught when to use it.
 - The lead's events for phone/PC switches, and whether the lead may override (e.g. send a command anyway).
 - The store: how held work is kept and released.
 - The messages for the "Waiting for your PC" list and the banner.
 - What the hub needs from the host for notifications (new batch ready, needs your PC).
-
-## Decisions
-| # | Decision | Why |
-|---|---|---|
 
 ## Commits
 | Commit | Date | Release | What |
