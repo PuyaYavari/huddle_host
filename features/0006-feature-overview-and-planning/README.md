@@ -1,6 +1,6 @@
 # Feature overview and planning (host)
 
-**Status:** In progress (Puya; agreed 2026-12-30) · discussed together with client 0005 Progress and planning; the shared decisions are kept here · **Project:** host (`host/`)
+**Status:** Done (2027-01-01, confirmed by Puya; agreed 2026-12-30) · discussed together with client 0005 Progress and planning; the shared decisions are kept here · **Project:** host (`host/`)
 **Related:** client 0005 Progress and planning
 **Product feature:** [0003 Progress and planning](../../../features/0003-progress-and-planning/README.md)
 
