@@ -11,6 +11,6 @@ One folder per feature, numbered in the order the features were started, like a 
 | 0005 | [Serving the app](0005-serving-the-app/README.md) | Done | 2026-12-29 | The desktop app’s installer and updates, served by the host. |
 | 0006 | [Feature overview and planning](0006-feature-overview-and-planning/README.md) | Done | 2026-12-30 | The lead’s feature overview, question counts per feature, planning threads and proposals. |
 | 0007 | [Behind the hub](0007-behind-the-hub/README.md) | Done | 2027-01-01 | Runs as one project's process under the hub, trusts its pass, reports state and usage. |
-| 0008 | [PC-only work](0008-pc-only-work/README.md) | Discussing | 2027-01-01 | Knows who is on a phone, holds work that needs a PC, tells the lead. |
+| 0008 | [PC-only work](0008-pc-only-work/README.md) | In progress (Puya) | 2027-01-01 | Knows who is on a phone, holds work that needs a PC, tells the lead. |
 
 Product-wide decisions: `../../CLAUDE.md`. Product features: `../../features/`.

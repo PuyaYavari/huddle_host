@@ -1,6 +1,6 @@
 # PC-only work
 
-**Status:** Discussing (broken down from product 0005 on 2027-01-01) · **Project:** host (`host/`)
+**Status:** In progress (Puya; agreed 2027-01-01; broken down from product 0005 on 2027-01-01) · **Project:** host (`host/`)
 **Related:** hub 0002 Phones, client 0007 Mobile
 **Product feature:** [0005 Mobile app](../../../features/0005-mobile-app/README.md)
 
