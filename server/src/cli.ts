@@ -4,6 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { HostToHub, HubToHost, type ProjectSettings } from "@huddle/protocol";
 import { SdkAgentRunner } from "./agent.js";
 import { AppReleases, KEEP_BUILDS } from "./apps.js";
 import { CommandCenter } from "./commands.js";
@@ -26,6 +27,8 @@ const USAGE = `Usage:
   huddle-host developers                                      list developers
   huddle-host publish-app [--from <folder>]                   publish the desktop app built with \`npm run dist\` in client/
                                                               (default --from: the client's release folder next to this host)
+  huddle-host export-people                                   the developers and their token hashes as JSON (for the hub's adopt)
+  --hub           started by the hub (host 0007): settings and the pass key come over IPC; localhost only
   --lead          run the Claude lead and builder (host config: <data>/host.json)
   --lead-console  type the lead's actions yourself, for trying things
 Common: --codebase <dir> (default: the current folder), --data <dir> (default: a Huddle folder per codebase)`;
@@ -40,6 +43,7 @@ const { values, positionals } = parseArgs({
     "local-only": { type: "boolean" },
     "lead-console": { type: "boolean" },
     lead: { type: "boolean" },
+    hub: { type: "boolean" },
     name: { type: "string" },
     role: { type: "string" },
     for: { type: "string" },
@@ -70,7 +74,9 @@ switch (command) {
     if (!Number.isInteger(port) || port < 0 || port > 65535) fail(`bad port: ${values.port}`);
     const log = createLogger(join(dataDir, "huddle.log"));
     const listen = [{ host: "127.0.0.1", port }];
-    if (!values["local-only"]) {
+    // Behind the hub (host 0007): wait for its init (the pass key, the settings) over IPC.
+    const hub = values.hub ? await hubInit() : null;
+    if (!values["local-only"] && !hub) {
       const ip = values["tailscale-ip"] ?? (await tailscaleIp());
       if (ip) listen.push({ host: ip, port });
       else log("warn", "Tailscale isn't running (or `tailscale` isn't on the PATH): listening on localhost only");
@@ -89,7 +95,7 @@ switch (command) {
       }
     }
     const desk = new Desk({ store, codebase, handOnMs, ageLimitMs });
-    const host = new Host({ store, listen, log, desk, codebase, app: new AppReleases(dataDir) });
+    const host = new Host({ store, listen, log, desk, codebase, ...(hub ? { hubKey: hub.key } : { app: new AppReleases(dataDir) }) });
     // Host 0004: commands to clients, the build queue, recommended changes.
     const send = (id: number, m: Record<string, unknown> & { type: string }) => host.sendTo(id, m as never);
     const jobs = new BuildQueue({ store, codebase, dataDir, log });
@@ -103,21 +109,35 @@ switch (command) {
     // Host 0006: the feature overview, planning topics, proposals, the plan history.
     const planning = new Planning({ store, codebase, log, broadcast: (m) => host.broadcast(m), sendToOwner: (m) => host.sendToOwner(m), queue: () => desk.queue() });
     host.use(planning);
+    let bound: { host: string; port: number }[] = [];
     try {
-      await host.start();
+      bound = await host.start();
     } catch (e) {
       fail(`couldn't start: ${(e as Error).message}`);
     }
     log("info", `codebase ${codebase}; data in ${dataDir}`);
     log("info", `hand-on timer: ${Math.round(handOnMs / 60_000)} min`);
-    if (!store.owner()) log("info", "no owner yet: run `huddle-host invite --name <you> --role owner` and join with the code");
+    if (!store.owner() && !hub) log("info", "no owner yet: run `huddle-host invite --name <you> --role owner` and join with the code");
     if (values.lead && values["lead-console"]) fail("give --lead or --lead-console, not both");
     let coordinator: Coordinator | null = null;
     if (values["lead-console"]) startLeadConsole(desk, console.log, { commands, jobs, recommendations, dataDir });
     if (values.lead) {
       const cfg = readHostConfig(join(dataDir, "host.json"));
-      const runner = new SdkAgentRunner({ cwd: codebase, billing: cfg.billing, ...(cfg.model ? { model: cfg.model } : {}), log: (line) => log("info", line) });
-      coordinator = new Coordinator({ store, desk, host, runner, codebase, log, commands, jobs, recommendations, dataDir, planning, ...(cfg.leadContextLimit ? { leadContextLimit: cfg.leadContextLimit } : {}) });
+      // Behind the hub its per-project settings win (product 0004 decision 19).
+      const model = hub?.settings.model ?? cfg.model;
+      const effort = hub?.settings.effort;
+      const runner = new SdkAgentRunner({ cwd: codebase, billing: cfg.billing, ...(model ? { model } : {}), ...(effort ? { effort } : {}), log: (line) => log("info", line) });
+      coordinator = new Coordinator({
+        store, desk, host, runner, codebase, log, commands, jobs, recommendations, dataDir, planning,
+        ...(cfg.leadContextLimit ? { leadContextLimit: cfg.leadContextLimit } : {}),
+        ...(hub
+          ? {
+              builder: hub.settings.builder,
+              onUsage: (u: { tokensIn: number; tokensOut: number; cost: number }) => toHub({ type: "usage", ...u }),
+              onLimit: (reason: string, until: number) => toHub({ type: "limit", reason: reason.slice(0, 500), until }),
+            }
+          : {}),
+      });
       host.attachApprovals({ pending: () => coordinator!.pendingApprovals(), decide: (id, ok, note) => coordinator!.decideApproval(id, ok, note) });
       coordinator.start();
       coordinator.event("The host started. Check the feature index, the docs and the open questions (read_queue), and carry on with whatever is due.");
@@ -130,8 +150,77 @@ switch (command) {
       store.close();
       process.exit(0);
     };
-    process.on("SIGINT", shutdown);
-    process.on("SIGTERM", shutdown);
+    if (!hub) {
+      process.on("SIGINT", shutdown);
+      process.on("SIGTERM", shutdown);
+      break;
+    }
+    // ---- behind the hub (host 0007) ----
+    /** Finishes the current work, takes no new work, then exits: nothing is lost (decision 1). */
+    let stopping = false;
+    const stopGracefully = async (why: string) => {
+      if (stopping) return;
+      stopping = true;
+      log("info", `stopping (${why}): finishing the current work first`);
+      host.setState("stopping", "finishing the current work, then stopping");
+      const report = () => {
+        const w = new Set(coordinator?.working() ?? []);
+        if (jobs.busy) w.add("builder"); // a build or test job counts as the builder's work
+        toHub({ type: "stopping", waitingFor: [...w] });
+      };
+      report();
+      const ticker = setInterval(report, 2000);
+      await coordinator?.stop();
+      await jobs.finish();
+      clearInterval(ticker);
+      await host.stop();
+      store.close();
+      log("info", "stopped");
+      process.exit(0);
+    };
+    process.on("message", (raw) => {
+      const m = HubToHost.safeParse(raw);
+      if (!m.success) return log("warn", `bad message from the hub: ${m.error.message.slice(0, 200)}`);
+      switch (m.data.type) {
+        case "pause":
+          coordinator?.pauseFor(m.data.reason, m.data.until);
+          break;
+        case "resume":
+          coordinator?.resume();
+          break;
+        case "disconnect":
+          host.disconnectHub(m.data.hubId, m.data.reason);
+          break;
+        case "stop":
+          void stopGracefully("the hub asked");
+          break;
+        case "init":
+          break;
+      }
+    });
+    // The hub went away (or Ctrl+C in its console): stop the same careful way.
+    process.on("disconnect", () => void stopGracefully("the hub is gone"));
+    process.on("SIGINT", () => void stopGracefully("Ctrl+C"));
+    process.on("SIGTERM", () => void stopGracefully("SIGTERM"));
+    let last = "";
+    const sendState = () => {
+      if (stopping) return;
+      const s = { ...host.hubState(), busy: (coordinator?.busy ?? false) || jobs.busy };
+      const json = JSON.stringify(s);
+      if (json === last) return;
+      last = json;
+      toHub({ type: "state", ...s });
+    };
+    setInterval(sendState, 2000).unref();
+    host.on("online", sendState);
+    host.on("offline", sendState);
+    toHub({ type: "ready", port: bound[0]!.port });
+    sendState();
+    break;
+  }
+  case "export-people": {
+    console.log(JSON.stringify({ codebase, people: store.exportPeople() }));
+    store.close();
     break;
   }
   case "invite": {
@@ -175,6 +264,27 @@ switch (command) {
   }
   default:
     fail(USAGE);
+}
+
+/** Sends to the hub over IPC (host 0007). */
+function toHub(m: HostToHub): void {
+  if (process.connected) process.send?.(HostToHub.parse(m));
+}
+
+/** Waits for the hub's init: the pass key and the project's settings (hub 0001 decisions 1, 2). */
+function hubInit(): Promise<{ key: Buffer; settings: ProjectSettings }> {
+  if (!process.send) fail("--hub: this host must be started by the hub (no IPC channel)");
+  return new Promise((done) => {
+    const timer = setTimeout(() => fail("--hub: no init from the hub within 30 s"), 30_000);
+    const onMessage = (raw: unknown) => {
+      const m = HubToHost.safeParse(raw);
+      if (!m.success || m.data.type !== "init") return;
+      clearTimeout(timer);
+      process.off("message", onMessage);
+      done({ key: Buffer.from(m.data.key, "base64"), settings: m.data.settings });
+    };
+    process.on("message", onMessage);
+  });
 }
 
 /** Host-only settings (host 0004 decision 8): billing, model, the lead's context limit. */

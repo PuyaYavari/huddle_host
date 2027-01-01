@@ -415,3 +415,76 @@ describe("host 0004 tools", () => {
     await until(() => (store.db.prepare("SELECT state FROM builder_queue").get() as { state: string }).state === "done");
   });
 });
+
+describe("behind the hub (host 0007)", () => {
+  it("reports each turn's share of the usage, and its own usage limit", async () => {
+    const usage: { tokensIn: number; tokensOut: number; cost: number }[] = [];
+    const limits: { reason: string; until: number }[] = [];
+    runner.scripts.lead.push(async () => ({ inputTokens: 100, outputTokens: 20, costUsd: 0.01 }));
+    runner.scripts.lead.push(async () => ({ inputTokens: 250, outputTokens: 50, costUsd: 0.03 }));
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    runner.scripts.lead.push(async () => ({ limit: { reason: "usage limit", resetsAt } }));
+    make({ onUsage: (u) => usage.push(u), onLimit: (reason, until) => limits.push({ reason, until }) });
+    coord.event("one");
+    await coord.idle();
+    coord.event("two");
+    await coord.idle();
+    // Session totals 100 → 250: the second turn used 150 in, 30 out.
+    expect(usage[0]).toEqual({ tokensIn: 100, tokensOut: 20, cost: 0.01 });
+    expect(usage[1]!.tokensIn).toBe(150);
+    expect(usage[1]!.tokensOut).toBe(30);
+    expect(usage[1]!.cost).toBeCloseTo(0.02);
+    coord.event("three");
+    await until(() => limits.length === 1);
+    expect(limits[0]).toEqual({ reason: "usage limit", until: resetsAt * 1000 });
+  });
+
+  it("pauses when the hub says so, without reporting a limit of its own", async () => {
+    const limits: unknown[] = [];
+    make({ onLimit: (r) => limits.push(r) });
+    coord.pauseFor("PuyaCraft's lead hit the usage limit", Date.now() + 60_000);
+    expect(coord.isPaused).toBe(true);
+    expect(host.states.at(-1)).toMatchObject({ state: "paused" });
+    coord.event("waits");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(runner.of("lead")).toHaveLength(0);
+    expect(limits).toEqual([]);
+    coord.resume();
+    await coord.idle();
+    expect(runner.of("lead")).toHaveLength(1);
+  });
+
+  it("starts no builder when the project switched it off", async () => {
+    make({ builder: false });
+    coord.queueBuilder("features/0001/README.md");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(runner.of("builder")).toHaveLength(0);
+    expect(coord.busy).toBe(false);
+  });
+
+  it("keeps events that waited at a stop for the next start", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "huddle-pending-"));
+    let release!: () => void;
+    runner.scripts.lead.push(() => new Promise<void>((r) => (release = r)));
+    make({ dataDir });
+    coord.event("first");
+    await until(() => runner.of("lead").length === 1);
+    expect(coord.working()).toEqual(["lead"]);
+    expect(coord.busy).toBe(true);
+    coord.event("came in while stopping");
+    coord.event("a refresh", "low");
+    const stopped = coord.stop();
+    release(); // the running turn finishes; nothing new starts
+    await stopped;
+    expect(runner.of("lead")).toHaveLength(1);
+    // The next start picks them up.
+    runner.scripts.lead.push(async (turn) => {
+      expect(turn.prompt).toContain("came in while stopping");
+    });
+    make({ dataDir });
+    await coord.idle();
+    // One turn for the waiting event, then one for the low-priority refresh.
+    expect(runner.of("lead")).toHaveLength(3);
+    expect(runner.of("lead")[2]!.prompt).toContain("a refresh");
+  });
+});

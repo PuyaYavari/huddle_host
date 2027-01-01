@@ -4,9 +4,13 @@
 // message types and fields here (host 0001 decision 12).
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { HubClientMessage, HubMessage } from "./hub.js";
+
+export * from "./hub.js";
 
 /** "major.minor". A different major refuses the connection; a newer minor only adds. */
-export const PROTOCOL_VERSION = "1.8";
+/** 2.0: the hub (product 0004): apps talk to the hub, hosts sit behind it (decision 22). */
+export const PROTOCOL_VERSION = "2.0";
 
 /** The host checks a client's version when it says hello or joins (decision 7). */
 export function checkVersion(
@@ -36,7 +40,8 @@ export const DeveloperName = z.string().trim().min(1).max(40);
 const ClientInfo = z.object({ name: z.string().max(40), version: z.string().max(40) });
 const Version = z.string().regex(/^\d+\.\d+$/);
 
-export const HostState = z.enum(["running", "paused", "shutting_down"]);
+/** "stopping": finishing the current work before it stops (host 0007 decision 1). */
+export const HostState = z.enum(["running", "paused", "stopping", "shutting_down"]);
 export const OnlineDeveloper = z.object({ name: DeveloperName, role: Role });
 
 // ---- questions and answers (host 0002) -------------------------------------
@@ -764,6 +769,8 @@ function parseWith<T>(schema: z.ZodType<T>, raw: string): Parsed<T> {
 
 export const parseClientMessage = (raw: string) => parseWith(ClientMessage, raw);
 export const parseHostMessage = (raw: string) => parseWith(HostMessage, raw);
+export const parseHubClientMessage = (raw: string) => parseWith(HubClientMessage, raw);
+export const parseHubMessage = (raw: string) => parseWith(HubMessage, raw);
 
 /** Distributes Omit over a union, so each message type keeps its own fields. */
 export type WithoutId<T> = T extends unknown ? Omit<T, "id"> : never;

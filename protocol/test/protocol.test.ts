@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkVersion, parseClientMessage, parseHostMessage, PROTOCOL_VERSION } from "../src/index.js";
+import { checkVersion, HostToHub, HubToHost, parseClientMessage, parseHostMessage, parseHubClientMessage, parseHubMessage, PROTOCOL_VERSION } from "../src/index.js";
 
 const client = { name: "huddle-client", version: "0.1.0" };
 const now = new Date().toISOString();
@@ -166,5 +166,67 @@ describe("protocol", () => {
     expect(checkVersion("0.9", "1.0")).toEqual({ ok: false, update: "client" });
     expect(checkVersion("2.0", "1.0")).toEqual({ ok: false, update: "host" });
     expect(checkVersion("x", "1.0")).toEqual({ ok: false, update: "client" });
+  });
+});
+
+// The hub (product 0004): one valid example of every hub message, and the IPC messages.
+const hubClientMessages = [
+  { type: "hello", id: "1", version: PROTOCOL_VERSION, token: "t", client },
+  { type: "join", id: "2", version: PROTOCOL_VERSION, code: "ABCD-EFGH", client },
+  { type: "hub.open", id: "3", projectId: "puyacraft" },
+  { type: "hub.state", id: "4" },
+  { type: "hub.project.add", id: "5", name: "E-Care", root: "D:\\Proj\\E-Care" },
+  { type: "hub.project.update", id: "6", projectId: "e-care", idleMinutes: 60, alwaysOn: true, settings: { model: "claude-opus-5-6", effort: "high", builder: false } },
+  { type: "hub.project.remove", id: "7", projectId: "e-care" },
+  { type: "hub.project.start", id: "8", projectId: "e-care" },
+  { type: "hub.project.stop", id: "9", projectId: "e-care" },
+  { type: "hub.project.huddleJson", id: "10", projectId: "e-care", text: "{}" },
+  { type: "hub.invite.create", id: "11", name: "Sam", grants: [{ projectId: "e-care", role: "developer" }] },
+  { type: "hub.person.remove", id: "12", personId: 3 },
+  { type: "hub.person.revoke", id: "13", personId: 3 },
+  { type: "hub.access.set", id: "14", personId: 3, projectId: "e-care", role: null },
+  { type: "hub.activity", id: "15", limit: 20 },
+];
+const card = { id: "puyacraft", name: "PuyaCraft", role: "owner", state: "asleep", waiting: 2 };
+const hubMessages = [
+  { type: "hub.welcome", id: "1", replyTo: "1", person: { id: 1, name: "Puya", hubOwner: true }, projects: [card], app: { version: "0.4.0" }, local: { puyacraft: "D:\\Proj\\PuyaCraft" } },
+  { type: "hub.projects", id: "2", projects: [card] },
+  { type: "hub.ready", id: "3", replyTo: "3", projectId: "puyacraft", path: "/p/puyacraft/ws", git: "/p/puyacraft/git/root" },
+  {
+    type: "hub.view",
+    id: "4",
+    view: {
+      projects: [{ id: "puyacraft", name: "PuyaCraft", root: "D:\\Proj\\PuyaCraft", state: "running", idleMinutes: 120, alwaysOn: false, settings: { builder: true }, startedAt: now, error: null, connected: ["Puya"], waitingFor: [] }],
+      people: [{ id: 1, name: "Puya", hubOwner: true, device: "PC", lastSeen: now, online: true }],
+      access: [{ personId: 2, projectId: "puyacraft", role: "developer" }],
+      usage: [{ projectId: "puyacraft", day: "2027-01-01", tokensIn: 100, tokensOut: 20, cost: 0.5 }],
+      paused: null,
+    },
+  },
+  { type: "hub.invite", id: "5", replyTo: "11", code: "ABCD-EFGH", name: "Sam", expiresAt: now },
+  { type: "hub.project", id: "6", replyTo: "5", projectId: "e-care", starter: "{}" },
+  { type: "hub.activity", id: "7", replyTo: "15", entries: [{ at: now, kind: "started", person: null, projectId: "puyacraft", text: "started" }] },
+  { type: "ok", id: "8", replyTo: "9" },
+  { type: "error", id: "9", code: "unavailable", message: "PuyaCraft failed to start" },
+  { type: "refused", id: "10", reason: "version_mismatch", message: "update", hostVersion: PROTOCOL_VERSION, update: "client" },
+  { type: "app.available", id: "11", version: "0.4.1" },
+];
+
+describe("the hub's messages (product 0004)", () => {
+  it.each(hubClientMessages.map((m) => [m.type, m] as const))("parses app → hub %s", (_, m) => {
+    expect(parseHubClientMessage(JSON.stringify(m))).toEqual({ ok: true, message: m });
+  });
+  it.each(hubMessages.map((m) => [m.type, m] as const))("parses hub → app %s", (_, m) => {
+    expect(parseHubMessage(JSON.stringify(m)).ok).toBe(true);
+  });
+  it("refuses a bad project id and an unknown role", () => {
+    expect(parseHubClientMessage(JSON.stringify({ type: "hub.open", id: "1", projectId: "Bad Id" })).ok).toBe(false);
+    expect(parseHubClientMessage(JSON.stringify({ type: "hub.access.set", id: "1", personId: 1, projectId: "x", role: "admin" })).ok).toBe(false);
+  });
+  it("parses the IPC messages between hub and host", () => {
+    expect(HubToHost.parse({ type: "init", key: "a".repeat(44), projectId: "puyacraft", settings: {} })).toMatchObject({ settings: { builder: true } });
+    expect(HubToHost.parse({ type: "stop" })).toEqual({ type: "stop" });
+    expect(HostToHub.parse({ type: "state", connected: [1], waiting: [{ hubId: 1, questions: 2 }], busy: false })).toBeTruthy();
+    expect(HostToHub.safeParse({ type: "usage", tokensIn: -1, tokensOut: 0, cost: 0 }).success).toBe(false);
   });
 });

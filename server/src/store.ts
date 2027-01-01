@@ -301,6 +301,9 @@ const MIGRATIONS: string[] = [
      diff TEXT NOT NULL,
      proposal_id INTEGER REFERENCES proposals(id)
    );`,
+  // Behind the hub (host 0007; hub 0001 decision 4): developers keyed by the hub's person id.
+  `ALTER TABLE developers ADD COLUMN hub_id INTEGER;
+   CREATE UNIQUE INDEX developers_hub_id ON developers(hub_id);`,
 ];
 
 export const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;
@@ -427,6 +430,49 @@ export class Store {
   developerById(id: number): Developer | null {
     const r = this.db.prepare("SELECT * FROM developers WHERE id = ?").get(id) as Row | undefined;
     return r ? toDeveloper(r) : null;
+  }
+
+  /**
+   * The developer behind a hub's pass (hub 0001 decision 4): found by the hub's id; else a
+   * developer of the same name not yet linked (a host adopted by the hub keeps its people);
+   * else a new row. Name and role follow the pass.
+   */
+  hubDeveloper(pass: { hubId: number; name: string; role: Role }, now: Date): Developer {
+    return this.transaction(() => {
+      let r = this.db.prepare("SELECT * FROM developers WHERE hub_id = ?").get(pass.hubId) as Row | undefined;
+      if (!r) r = this.db.prepare("SELECT * FROM developers WHERE hub_id IS NULL AND name = ? COLLATE NOCASE").get(pass.name) as Row | undefined;
+      if (r) {
+        // Someone else may hold the name now (renamed at the hub): free it first.
+        this.db.prepare("UPDATE developers SET name = name || ' (' || id || ')' WHERE name = ? COLLATE NOCASE AND id != ?").run(pass.name, Number(r.id));
+        this.db.prepare("UPDATE developers SET hub_id = ?, name = ?, role = ?, revoked_at = NULL WHERE id = ?").run(pass.hubId, pass.name, pass.role, Number(r.id));
+        return toDeveloper(this.db.prepare("SELECT * FROM developers WHERE id = ?").get(Number(r.id)) as Row);
+      }
+      this.db.prepare("UPDATE developers SET name = name || ' (' || id || ')' WHERE name = ? COLLATE NOCASE").run(pass.name);
+      const res = this.db.prepare("INSERT INTO developers (name, role, created_at, hub_id) VALUES (?, ?, ?, ?)").run(pass.name, pass.role, now.toISOString(), pass.hubId);
+      return toDeveloper(this.db.prepare("SELECT * FROM developers WHERE id = ?").get(Number(res.lastInsertRowid)) as Row);
+    });
+  }
+
+  /** The hub's person id of a developer, if linked. */
+  hubIdOf(developerId: number): number | null {
+    const r = this.db.prepare("SELECT hub_id FROM developers WHERE id = ?").get(developerId) as Row | undefined;
+    return r && r.hub_id != null ? Number(r.hub_id) : null;
+  }
+
+  /** Developers linked to the hub, for its badges. */
+  hubDevelopers(): { id: number; hubId: number }[] {
+    return (this.db.prepare("SELECT id, hub_id FROM developers WHERE hub_id IS NOT NULL").all() as Row[]).map((r) => ({ id: Number(r.id), hubId: Number(r.hub_id) }));
+  }
+
+  /** What the hub takes over when it adopts this host (hub 0001 decision 6): people and their token hashes. */
+  exportPeople(): { name: string; role: Role; tokenHash: string | null; lastSeenAt: string | null; revoked: boolean }[] {
+    return (this.db.prepare("SELECT * FROM developers ORDER BY id").all() as Row[]).map((r) => ({
+      name: String(r.name),
+      role: r.role as Role,
+      tokenHash: (r.token_hash as string | null) ?? null,
+      lastSeenAt: (r.last_seen_at as string | null) ?? null,
+      revoked: r.revoked_at != null,
+    }));
   }
 
   developers(): Developer[] {

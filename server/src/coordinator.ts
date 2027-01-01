@@ -2,6 +2,8 @@
 // one builder at a time. The lead owns the docs and runs every discussion through the
 // desk; the builder owns the code, asks the lead and waits, and ends when a developer
 // confirms its feature. Usage limits pause the host until they reset.
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 import type { AgentRunner, Role, ToolDef, Turn, TurnResult } from "./agent.js";
 import { CommandCenter } from "./commands.js";
@@ -38,6 +40,12 @@ export interface CoordinatorOptions {
   planning?: Planning;
   /** How often to look for others' changes upstream while the lead is idle (host 0006 decision 10); 0 turns it off. */
   upstreamCheckMs?: number;
+  /** Behind the hub (host 0007): the builder can be switched off per project (product 0004 decision 19). */
+  builder?: boolean;
+  /** Each finished turn's usage (product 0004 decision 17). */
+  onUsage?: (u: { tokensIn: number; tokensOut: number; cost: number }) => void;
+  /** This host's lead or builder hit the usage limit (until: ms since the epoch). */
+  onLimit?: (reason: string, until: number) => void;
 }
 
 type Row = Record<string, unknown>;
@@ -65,6 +73,9 @@ export class Coordinator {
   private readonly dataDir: string;
   private readonly planning: Planning | null;
   private readonly upstreamCheckMs: number;
+  private readonly builderOn: boolean;
+  private readonly onUsage: CoordinatorOptions["onUsage"];
+  private readonly onLimit: CoordinatorOptions["onLimit"];
   private upstreamTimer: NodeJS.Timeout | null = null;
 
   private events: string[] = [];
@@ -98,6 +109,14 @@ export class Coordinator {
     this.dataDir = opts.dataDir ?? ".";
     this.planning = opts.planning ?? null;
     this.upstreamCheckMs = opts.upstreamCheckMs ?? 10 * 60_000;
+    this.builderOn = opts.builder ?? true;
+    this.onUsage = opts.onUsage;
+    this.onLimit = opts.onLimit;
+  }
+
+  /** Lead events that waited when the host stopped (host 0007 decision 1), picked up at the next start. */
+  private get pendingFile(): string {
+    return join(this.dataDir, "pending-events.json");
   }
 
   private get db() {
@@ -140,13 +159,25 @@ export class Coordinator {
     }
     d.on("collisionSettled", (c) => this.event(`Collision ${c.id} was settled (${c.how === "agreed" ? "the two agreed" : "the owner decided"}): ${c.outcome}. Write the outcome into the docs.`));
 
+    // Events that waited when the host last stopped (host 0007 decision 1).
+    if (existsSync(this.pendingFile)) {
+      try {
+        const saved = JSON.parse(readFileSync(this.pendingFile, "utf8")) as { events?: string[]; low?: string[] };
+        for (const e of saved.events ?? []) this.event(e);
+        for (const e of saved.low ?? []) this.event(e, "low");
+      } catch (e) {
+        this.log("warn", `couldn't read the events saved at the last stop: ${(e as Error).message}`);
+      }
+      rmSync(this.pendingFile, { force: true });
+    }
+
     // After a restart: waiting approvals and builder questions lost their waiters.
     const lost = this.db.prepare("SELECT id, what FROM approvals WHERE state = 'waiting' AND requested_by = 'lead'").all() as Row[];
     this.db.prepare("UPDATE approvals SET state = 'declined', note = 'the host restarted before a decision', decided_at = ? WHERE state = 'waiting'").run(this.iso());
     for (const r of lost) this.event(`Approval ${String(r.id)} ("${String(r.what)}") was lost when the host restarted; ask again if it's still needed.`);
     this.db.prepare("UPDATE builder_questions SET handling = 'lost: host restarted' WHERE answer IS NULL AND handling IS NULL").run();
     const building = this.db.prepare("SELECT id FROM builder_queue WHERE state = 'building'").get() as Row | undefined;
-    if (building) this.runBuilder(Number(building.id), "The host restarted. Any ask_lead, report_done or request_approval call you were waiting on was lost: check where you are and carry on (ask again if needed).");
+    if (building && this.builderOn) this.runBuilder(Number(building.id), "The host restarted. Any ask_lead, report_done or request_approval call you were waiting on was lost: check where you are and carry on (ask again if needed).");
     else this.maybeStartBuilder();
   }
 
@@ -156,6 +187,24 @@ export class Coordinator {
     if (this.upstreamTimer) clearInterval(this.upstreamTimer);
     if (this.resumeTimer) clearTimeout(this.resumeTimer);
     await Promise.allSettled([this.leadRunning, this.builderRunning]);
+    // Nothing waiting is lost: the next start picks it up (host 0007 decision 1).
+    if (this.events.length || this.lowEvents.length) {
+      try {
+        writeFileSync(this.pendingFile, JSON.stringify({ events: this.events, low: this.lowEvents }));
+      } catch (e) {
+        this.log("warn", `couldn't save the waiting events: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  /** What is still working (host 0007: the hub shows what a stopping host waits for). */
+  working(): ("lead" | "builder")[] {
+    return [...(this.leadRunning || this.timer ? (["lead"] as const) : []), ...(this.builderRunning ? (["builder"] as const) : [])];
+  }
+
+  /** Not idle: the lead or builder works, or events wait (product 0004 decision 5). */
+  get busy(): boolean {
+    return this.working().length > 0 || this.events.length > 0;
   }
 
   /** Something the lead should know; events close together share one turn (decision 1). The owner's planning goes first (host 0006 decision 7), overview refreshes last. */
@@ -290,7 +339,7 @@ export class Coordinator {
   }
 
   private maybeStartBuilder(): void {
-    if (this.stopped || this.paused || this.builderRunning) return;
+    if (this.stopped || this.paused || this.builderRunning || !this.builderOn) return;
     const next = this.db.prepare("SELECT * FROM builder_queue WHERE state = 'waiting' ORDER BY id LIMIT 1").get() as Row | undefined;
     if (!next) return;
     const id = Number(next.id);
@@ -357,14 +406,20 @@ export class Coordinator {
 
   // ---- usage limits (product decision 25) -------------------------------------------
 
-  private pause(reason: string, resetsAt?: number): void {
+  private pause(reason: string, resetsAt?: number, fromHub = false): void {
     if (this.paused) return;
     const until = resetsAt ? resetsAt * 1000 : Date.now() + this.limitRetryMs;
+    if (!fromHub) this.onLimit?.(reason, until);
     this.paused = { reason, until };
     const when = new Date(until).toLocaleString();
     this.log("warn", `paused: ${reason}; trying again at ${when}`);
     this.host.setState("paused", `${reason}; back at about ${when}`);
     this.resumeTimer = setTimeout(() => this.resume(), Math.max(1000, until - Date.now()));
+  }
+
+  /** The hub pauses this lead because another one hit the usage limit (product 0004 decision 17). */
+  pauseFor(reason: string, until: number): void {
+    this.pause(reason, Math.ceil(until / 1000), true);
   }
 
   resume(): void {
@@ -373,7 +428,7 @@ export class Coordinator {
     this.log("info", "resuming after the usage limit");
     this.host.setState("running");
     const building = this.db.prepare("SELECT id FROM builder_queue WHERE state = 'building'").get() as Row | undefined;
-    if (building && !this.builderRunning) this.runBuilder(Number(building.id), "The host was paused at the usage limit and has resumed: carry on where you were.");
+    if (building && !this.builderRunning && this.builderOn) this.runBuilder(Number(building.id), "The host was paused at the usage limit and has resumed: carry on where you were.");
     else this.maybeStartBuilder();
     this.schedule();
   }
@@ -444,6 +499,7 @@ export class Coordinator {
       instructions,
       guard: (name, input) => guard(role, this.codebase, name, input),
     };
+    const before = this.db.prepare("SELECT input_tokens, output_tokens, cost_usd FROM sessions WHERE id = ?").get(sessionId) as Row | undefined;
     let result: TurnResult;
     try {
       result = await this.runner.run(turn);
@@ -455,7 +511,11 @@ export class Coordinator {
         "UPDATE sessions SET sdk_session_id = COALESCE(?, sdk_session_id), input_tokens = ?, output_tokens = ?, context_tokens = ?, cost_usd = ? WHERE id = ?",
       )
       .run(result.sessionId, result.inputTokens, result.outputTokens, result.contextTokens, result.costUsd, sessionId);
-    // The SDK reports a resumed session's usage cumulatively: these are session totals.
+    // The SDK reports a resumed session's usage cumulatively: these are session totals; the hub gets this turn's share.
+    if (this.onUsage) {
+      const d = (now: number, was: unknown) => Math.max(0, now - Number(was ?? 0));
+      this.onUsage({ tokensIn: d(result.inputTokens, before?.input_tokens), tokensOut: d(result.outputTokens, before?.output_tokens), cost: d(result.costUsd, before?.cost_usd) });
+    }
     this.log("info", `${role} turn done; session so far: ${result.inputTokens} in / ${result.outputTokens} out tokens, ~$${result.costUsd.toFixed(3)} at API prices; context now ${result.contextTokens}${result.error ? `; ${result.error}` : ""}`);
     return result;
   }

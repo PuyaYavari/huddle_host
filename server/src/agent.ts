@@ -48,6 +48,8 @@ export interface SdkRunnerOptions {
   /** "subscription": the claude.ai login on this machine; "apiKey": ANTHROPIC_API_KEY (product decision 26). */
   billing: "subscription" | "apiKey";
   model?: string;
+  /** Per project behind the hub (product 0004 decision 19). */
+  effort?: "low" | "medium" | "high" | "xhigh" | "max";
   log?: (line: string) => void;
 }
 
@@ -85,6 +87,7 @@ export class SdkAgentRunner implements AgentRunner {
         cwd: this.opts.cwd,
         ...(turn.resume ? { resume: turn.resume } : {}),
         ...(this.opts.model ? { model: this.opts.model } : {}),
+        ...(this.opts.effort ? { effort: this.opts.effort } : {}),
         env,
         // Claude Code's prompt plus Huddle's role; the codebase's CLAUDE.md comes from the project settings.
         systemPrompt: { type: "preset", preset: "claude_code", append: turn.instructions },

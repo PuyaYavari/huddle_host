@@ -9,8 +9,8 @@ export class TestClient {
   readonly closed: Promise<{ code: number; reason: string }>;
   readonly opened: Promise<void>;
 
-  constructor(url: string, opts: { autoPong?: boolean } = {}) {
-    this.ws = new WebSocket(url, { autoPong: opts.autoPong ?? true });
+  constructor(url: string, opts: { autoPong?: boolean; headers?: Record<string, string> } = {}) {
+    this.ws = new WebSocket(url, { autoPong: opts.autoPong ?? true, ...(opts.headers ? { headers: opts.headers } : {}) });
     this.opened = new Promise((resolve, reject) => {
       this.ws.once("open", () => resolve());
       this.ws.once("error", reject);
@@ -25,7 +25,7 @@ export class TestClient {
     });
   }
 
-  static async connect(url: string, opts?: { autoPong?: boolean }): Promise<TestClient> {
+  static async connect(url: string, opts?: { autoPong?: boolean; headers?: Record<string, string> }): Promise<TestClient> {
     const c = new TestClient(url, opts);
     await c.opened;
     return c;

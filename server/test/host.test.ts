@@ -106,19 +106,19 @@ describe("joining and signing in", () => {
 
   it("refuses a different major version and says which side to update", async () => {
     const c = await client();
-    c.hello("x", "0.9");
+    c.hello("x", "1.8"); // a 0.3.x app against protocol 2.0 (product 0004 decision 22)
     const r = await c.next("refused");
     expect(r).toMatchObject({ reason: "version_mismatch", update: "client", hostVersion: PROTOCOL_VERSION });
 
     const d = await client();
-    d.join("x", "2.0");
+    d.join("x", "3.0");
     expect(await d.next("refused")).toMatchObject({ reason: "version_mismatch", update: "host" });
   });
 
   it("accepts a newer minor version", async () => {
     const { token } = await joinAs("Puya", "owner");
     const c = await client();
-    c.hello(token, "1.7");
+    c.hello(token, "2.9");
     await c.next("welcome");
   });
 

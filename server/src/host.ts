@@ -10,7 +10,10 @@ import {
   checkVersion,
   newId,
   parseClientMessage,
+  PASS_HEADER,
   PROTOCOL_VERSION,
+  verifyPass,
+  type Pass,
   type ClientMessage,
   type HostMessage,
   type RefusedReason,
@@ -54,6 +57,11 @@ export interface HostOptions {
   app?: AppReleases;
   /** Treat connections from this machine as the host's own computer (default true); tests that play remote developers on one machine turn it off. */
   localDevelopers?: boolean;
+  /**
+   * Behind the hub (host 0007): the key of the hub's passes. Then every connection must carry a
+   * valid pass (hub 0001 decision 2); joins, invites and revokes belong to the hub.
+   */
+  hubKey?: Buffer;
 }
 
 /** Message handlers later features plug in (host 0004: commands, recommended changes, build jobs). */
@@ -72,9 +80,11 @@ interface Connection {
   lastSeen: number;
   developer: Developer | null;
   helloTimer: NodeJS.Timeout | null;
+  /** Behind the hub: who the hub says this is (host 0007). */
+  pass: Pass | null;
 }
 
-type HostState = "running" | "paused" | "shutting_down";
+type HostState = "running" | "paused" | "stopping" | "shutting_down";
 
 /** Approvals of outward steps (host 0003 decision 4), plugged in by the coordinator. */
 export interface ApprovalHandler {
@@ -90,7 +100,8 @@ export interface HostEvents {
 export class Host extends EventEmitter<HostEvents> {
   private readonly store: Store;
   private readonly log: Logger;
-  private readonly opts: Required<Omit<HostOptions, "store" | "log" | "restore" | "listen" | "desk" | "codebase" | "app" | "localDevelopers">>;
+  private readonly opts: Required<Omit<HostOptions, "store" | "log" | "restore" | "listen" | "desk" | "codebase" | "app" | "localDevelopers" | "hubKey">>;
+  private readonly hubKey: Buffer | null;
   private readonly localDevelopers: boolean;
   private readonly app: AppReleases | null;
   readonly desk: Desk | null;
@@ -119,6 +130,7 @@ export class Host extends EventEmitter<HostEvents> {
     this.codebase = options.codebase ?? null;
     this.app = options.app ?? null;
     this.localDevelopers = options.localDevelopers ?? true;
+    this.hubKey = options.hubKey ?? null;
     this.desk?.attach(
       (developerId, message) => {
         const conn = this.online.get(developerId);
@@ -144,7 +156,10 @@ export class Host extends EventEmitter<HostEvents> {
     for (const { host, port } of this.listenOn) {
       const server = createServer((req, res) => {
         // The clone, read-only (host 0004), and the desktop app (host 0005); nothing else over plain HTTP.
+        const pass = this.passOf(req);
         const authenticate = (token: string) => {
+          // Behind the hub, the hub checked the token and vouches with its pass (host 0007).
+          if (this.hubKey) return pass ? this.store.hubDeveloper(pass, this.opts.now()) : null;
           const found = this.store.developerByToken(token);
           return found && "developer" in found && !found.developer.revoked ? found.developer : null;
         };
@@ -220,7 +235,11 @@ export class Host extends EventEmitter<HostEvents> {
   }
 
   /** Sends to one developer if they're connected; false otherwise. */
-  /** A connection from this machine: localhost or one of the addresses the host listens on. */
+  /** A connection from this machine: localhost or one of the addresses the host listens on. Behind the hub, the pass says. */
+  private isLocalConn(conn: Connection): boolean {
+    return this.hubKey ? conn.pass?.local === true : this.isLocalRemote(conn.remote);
+  }
+
   private isLocalRemote(remote: string): boolean {
     if (this.localDevelopers === false) return false;
     return isLoopback(remote) || this.listenOn.some((l) => sameAddress(l.host, remote));
@@ -229,7 +248,23 @@ export class Host extends EventEmitter<HostEvents> {
   /** Whether a developer is connected from the host's own computer (host 0004 decision 10). */
   isLocal(developerId: number): boolean {
     const conn = this.online.get(developerId);
-    return !!conn && this.isLocalRemote(conn.remote);
+    return !!conn && this.isLocalConn(conn);
+  }
+
+  // ---- behind the hub (host 0007) ---------------------------------------------
+
+  /** Closes a person's connection: their access was removed or changed at the hub. */
+  disconnectHub(hubId: number, reason: string): void {
+    for (const [developerId, conn] of this.online) {
+      if (this.store.hubIdOf(developerId) === hubId) this.refuse(conn, "revoked", reason);
+    }
+  }
+
+  /** Who is connected and what waits for whom, for the hub's badges (product 0004 decision 14). */
+  hubState(): { connected: number[]; waiting: { hubId: number; questions: number }[] } {
+    const connected = [...this.online.keys()].map((id) => this.store.hubIdOf(id)).filter((h): h is number => h !== null);
+    const waiting = this.desk ? this.store.hubDevelopers().map((d) => ({ hubId: d.hubId, questions: this.desk!.waitingFor(d.id).count })) : [];
+    return { connected, waiting };
   }
 
   sendTo(developerId: number, message: WithoutId<HostMessage>): boolean {
@@ -311,11 +346,24 @@ export class Host extends EventEmitter<HostEvents> {
       socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
       return;
     }
-    this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws, remote!));
+    const pass = this.passOf(req);
+    if (this.hubKey && !pass) {
+      this.log("warn", `refused a connection from ${remote}: no valid pass from the hub`);
+      socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
+      return;
+    }
+    this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws, remote!, pass));
   }
 
-  private accept(ws: WebSocket, remote: string): void {
-    const conn: Connection = { ws, remote, lastSeen: Date.now(), developer: null, helloTimer: null };
+  /** Behind the hub: the pass on a forwarded request, if valid (hub 0001 decision 2). */
+  private passOf(req: IncomingMessage): Pass | null {
+    if (!this.hubKey) return null;
+    const h = req.headers[PASS_HEADER];
+    return verifyPass(Array.isArray(h) ? h[0] : h, this.hubKey, this.opts.now().getTime());
+  }
+
+  private accept(ws: WebSocket, remote: string, pass: Pass | null = null): void {
+    const conn: Connection = { ws, remote, lastSeen: Date.now(), developer: null, helloTimer: null, pass };
     this.connections.add(conn);
     conn.helloTimer = setTimeout(() => this.refuse(conn, "timeout", "no hello received in time"), this.opts.helloTimeoutMs);
     ws.on("pong", () => (conn.lastSeen = Date.now()));
@@ -480,6 +528,8 @@ export class Host extends EventEmitter<HostEvents> {
 
   private hello(conn: Connection, m: Extract<ClientMessage, { type: "hello" }>): void {
     if (!this.versionOk(conn, m)) return;
+    // Behind the hub the pass says who this is; the token was the hub's business (host 0007).
+    if (this.hubKey) return this.signIn(conn, this.store.hubDeveloper(conn.pass!, this.opts.now()), m.id);
     const found = this.store.developerByToken(m.token);
     if (!found) return this.refuse(conn, "bad_token", "unknown token; join again with an invite code", m.id);
     if ("replaced" in found) {
@@ -491,6 +541,7 @@ export class Host extends EventEmitter<HostEvents> {
 
   private join(conn: Connection, m: Extract<ClientMessage, { type: "join" }>): void {
     if (!this.versionOk(conn, m)) return;
+    if (this.hubKey) return this.refuse(conn, "bad_message", "join at the hub: this project's host takes its people from there", m.id);
     if (this.tooManyFailedJoins(conn.remote)) {
       return this.refuse(conn, "too_many_attempts", "too many wrong invite codes; wait a few minutes", m.id);
     }
@@ -531,7 +582,7 @@ export class Host extends EventEmitter<HostEvents> {
       ...(this.app?.latest() ? { app: { version: this.app.latest()!.version } } : {}),
       ...this.requiresField(),
       // On the host's own computer the app uses the codebase itself (host 0004 decision 10).
-      ...(this.codebase && this.isLocalRemote(conn.remote) ? { local: { codebase: this.codebase } } : {}),
+      ...(this.codebase && this.isLocalConn(conn) ? { local: { codebase: this.codebase } } : {}),
     });
     this.emit("online", developer);
     this.broadcastStatus(conn);
@@ -553,6 +604,7 @@ export class Host extends EventEmitter<HostEvents> {
 
   private inviteCreate(conn: Connection, m: Extract<ClientMessage, { type: "invite.create" }>): void {
     if (!this.ownerOnly(conn, m.id)) return;
+    if (this.hubKey) return this.reject(conn, m.id, "not_allowed", "invites are made at the hub (its Users tab)");
     try {
       const spec = m.forDeveloper !== undefined ? { forDeveloper: m.forDeveloper } : { name: m.name!, role: m.role ?? "developer" };
       const { code, invite } = this.store.createInvite(spec, this.opts.now());
@@ -573,6 +625,7 @@ export class Host extends EventEmitter<HostEvents> {
 
   private revoke(conn: Connection, m: Extract<ClientMessage, { type: "developer.revoke" }>): void {
     if (!this.ownerOnly(conn, m.id)) return;
+    if (this.hubKey) return this.reject(conn, m.id, "not_allowed", "people are managed at the hub (its Users and Access tabs)");
     try {
       const d = this.store.revoke(m.developer, this.opts.now());
       this.log("info", `${d.name} was revoked`);

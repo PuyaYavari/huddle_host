@@ -52,6 +52,8 @@ export class BuildQueue implements HostExtension {
   /** Holds by commands on the host's own computer: no job runs while one is held (host 0004 decision 11). */
   private held = false;
   private holdWaiters: (() => void)[] = [];
+  /** Finishing before the host stops (host 0007 decision 1): no new job starts. */
+  private finishing: (() => void) | null = null;
 
   constructor(
     private readonly opts: { store: Store; codebase: string; dataDir: string; log?: Logger; now?: () => Date; onDone?: (r: JobResult & { queuedBy: string }) => void },
@@ -129,7 +131,8 @@ export class BuildQueue implements HostExtension {
   }
 
   private next(): void {
-    if (this.running || this.held) return;
+    if (this.finishing && !this.running) return this.finishing();
+    if (this.running || this.held || this.finishing) return;
     const holder = this.holdWaiters.shift();
     if (holder) return holder();
     const r = this.db.prepare("SELECT * FROM build_jobs WHERE state = 'waiting' ORDER BY id LIMIT 1").get() as Row | undefined;
@@ -181,6 +184,19 @@ export class BuildQueue implements HostExtension {
       };
       if (!this.running && !this.held) grant();
       else this.holdWaiters.push(grant);
+    });
+  }
+
+  /** Whether a job is running now. */
+  get busy(): boolean {
+    return this.running !== null;
+  }
+
+  /** Starts no new job and resolves once the running one has ended; waiting jobs stay queued (host 0007 decision 1). */
+  finish(): Promise<void> {
+    return new Promise((done) => {
+      this.finishing = done;
+      if (!this.running) done();
     });
   }
 
