@@ -10,7 +10,7 @@ export * from "./hub.js";
 
 /** "major.minor". A different major refuses the connection; a newer minor only adds. */
 /** 2.0: the hub (product 0004): apps talk to the hub, hosts sit behind it (decision 22). */
-export const PROTOCOL_VERSION = "2.1";
+export const PROTOCOL_VERSION = "2.2";
 
 /** The host checks a client's version when it says hello or joins (decision 7). */
 export function checkVersion(
@@ -339,6 +339,9 @@ export const PlanHistory = z.object({ type: z.literal("plan.history"), id, limit
 /** Owner: open and answered questions grouped by feature (product 0003 decision 10). */
 export const QuestionsByFeature = z.object({ type: z.literal("questions.byFeature"), id });
 
+/** 2.2: the agents' details for the panel (host 0009 decision 6): notes on a feature, and for owners steps and runs. */
+export const AgentsGet = z.object({ type: z.literal("agents.get"), id, feature: FeatureKey.optional() });
+
 export const ClientMessage = z.discriminatedUnion("type", [
   Hello,
   Join,
@@ -376,10 +379,26 @@ export const ClientMessage = z.discriminatedUnion("type", [
   PlanReorder,
   PlanHistory,
   QuestionsByFeature,
+  AgentsGet,
 ]);
 export type ClientMessage = z.infer<typeof ClientMessage>;
 
 // ---- host → client ----------------------------------------------------------
+
+/** 2.2: what one of the project's agents is doing (host 0009 decision 1). */
+export const AgentStatus = z.object({
+  agent: z.enum(["lead", "builder"]),
+  state: z.enum(["working", "waiting", "paused"]),
+  /** The feature it works on (the builder's feature document), if any. */
+  feature: z.string().max(300).optional(),
+  /** When this run started. */
+  since: z.iso.datetime(),
+  /** The last step in plain words, and when; the app shows "thinking" when it's a while ago. */
+  lastStep: z.object({ text: z.string().max(300), at: z.iso.datetime() }).optional(),
+  /** What it waits for ("the lead", "someone to try it", "an approval") or why it's paused. */
+  detail: z.string().max(300).optional(),
+});
+export type AgentStatus = z.infer<typeof AgentStatus>;
 
 export const Status = z.object({
   type: z.literal("status"),
@@ -390,6 +409,8 @@ export const Status = z.object({
   online: z.array(OnlineDeveloper),
   /** 2.1: what waits for this person's PC; present when anything does (host 0008 decision 6). */
   waitingForPc: z.array(WaitingForPc).max(50).optional(),
+  /** 2.2: the agents at work; absent or empty when both are idle (host 0009). */
+  agents: z.array(AgentStatus).max(2).optional(),
 });
 
 export const Welcome = z.object({
@@ -724,6 +745,30 @@ export const FeatureQuestions = z.object({
   groups: z.array(z.object({ key: FeatureKey.nullable(), name: z.string(), unanswered: z.array(QueueEntry), answered: z.array(AnsweredView) })),
 });
 
+export const ProgressNote = z.object({ feature: z.string().max(300), at: z.iso.datetime(), text: z.string().max(4000) });
+export const AgentStep = z.object({ agent: z.enum(["lead", "builder"]), at: z.iso.datetime(), text: z.string().max(300) });
+export const AgentRun = z.object({
+  agent: z.enum(["lead", "builder"]),
+  feature: z.string().max(300).optional(),
+  startedAt: z.iso.datetime(),
+  endedAt: z.iso.datetime().optional(),
+  tokensIn: z.number().int().nonnegative(),
+  tokensOut: z.number().int().nonnegative(),
+  cost: z.number().nonnegative(),
+});
+/** 2.2: the reply to agents.get; steps and runs only for owners (product 0007 decisions 1, 2). */
+export const Agents = z.object({
+  type: z.literal("agents"),
+  id,
+  replyTo,
+  agents: z.array(AgentStatus).max(2),
+  /** The feature the notes are about: the one asked for, else the builder's. */
+  feature: z.string().max(300).optional(),
+  notes: z.array(ProgressNote).max(200),
+  steps: z.array(AgentStep).max(300).optional(),
+  runs: z.array(AgentRun).max(100).optional(),
+});
+
 export const HostMessage = z.discriminatedUnion("type", [
   Welcome,
   Refused,
@@ -760,6 +805,7 @@ export const HostMessage = z.discriminatedUnion("type", [
   PlanningLead,
   History,
   FeatureQuestions,
+  Agents,
 ]);
 export type HostMessage = z.infer<typeof HostMessage>;
 

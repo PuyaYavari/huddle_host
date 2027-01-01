@@ -24,6 +24,8 @@ export interface Turn {
   instructions: string;
   /** Decides whether a built-in tool call may run (ownership, decision 3). */
   guard: (toolName: string, input: Record<string, unknown>) => string | null;
+  /** Each tool call as the session makes it (host 0009: the activity log). */
+  onStep?: (toolName: string, input: Record<string, unknown>, subagent: boolean) => void;
 }
 
 export interface TurnResult {
@@ -103,7 +105,7 @@ export class SdkAgentRunner implements AgentRunner {
       },
     });
     try {
-      for await (const m of q as AsyncIterable<SDKMessage>) this.observe(m, result, turn.role);
+      for await (const m of q as AsyncIterable<SDKMessage>) this.observe(m, result, turn);
     } catch (e) {
       result.error = (e as Error).message;
       if (/usage limit|rate limit|429/i.test(result.error)) result.limit = { reason: result.error };
@@ -111,7 +113,8 @@ export class SdkAgentRunner implements AgentRunner {
     return result;
   }
 
-  private observe(m: SDKMessage, r: TurnResult, role: Role): void {
+  private observe(m: SDKMessage, r: TurnResult, turn: Turn): void {
+    const role = turn.role;
     switch (m.type) {
       case "system":
         if (m.subtype === "init") {
@@ -124,7 +127,9 @@ export class SdkAgentRunner implements AgentRunner {
         if (u && !m.parent_tool_use_id) r.contextTokens = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
         // What each session does, for the owner reading the log (found missing when first used on a real project).
         for (const block of m.message.content ?? []) {
-          if (block.type === "tool_use") this.opts.log?.(`${role} ${m.parent_tool_use_id ? "(subagent) " : ""}uses ${block.name.replace(/^mcp__huddle__/, "")}: ${summarize(block.input)}`);
+          if (block.type !== "tool_use") continue;
+          this.opts.log?.(`${role} ${m.parent_tool_use_id ? "(subagent) " : ""}uses ${block.name.replace(/^mcp__huddle__/, "")}: ${summarize(block.input)}`);
+          turn.onStep?.(block.name, (block.input ?? {}) as Record<string, unknown>, Boolean(m.parent_tool_use_id));
         }
         return;
       }

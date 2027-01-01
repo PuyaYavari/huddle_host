@@ -16,6 +16,7 @@ import { silentLogger, type Logger } from "./log.js";
 import { guard } from "./ownership.js";
 import type { Planning, Priority } from "./planning.js";
 import type { Store } from "./store.js";
+import type { AgentActivity } from "./activity.js";
 
 export interface CoordinatorOptions {
   store: Store;
@@ -46,6 +47,10 @@ export interface CoordinatorOptions {
   onUsage?: (u: { tokensIn: number; tokensOut: number; cost: number }) => void;
   /** This host's lead or builder hit the usage limit (until: ms since the epoch). */
   onLimit?: (reason: string, until: number) => void;
+  /** Host 0009: what the agents are doing. */
+  activity?: AgentActivity;
+  /** Host 0009 decision 7: "built" goes to everyone on the project, "stopped" to owners. */
+  onNotify?: (kind: "built" | "stopped", text: string) => void;
 }
 
 type Row = Record<string, unknown>;
@@ -76,6 +81,10 @@ export class Coordinator {
   private readonly builderOn: boolean;
   private readonly onUsage: CoordinatorOptions["onUsage"];
   private readonly onLimit: CoordinatorOptions["onLimit"];
+  private readonly activity: AgentActivity | null;
+  private readonly onNotify: CoordinatorOptions["onNotify"];
+  /** The builder's builds that failed in a row (a third sends "stopped", decision 7). */
+  private failedBuilds = 0;
   private upstreamTimer: NodeJS.Timeout | null = null;
 
   private events: string[] = [];
@@ -112,6 +121,8 @@ export class Coordinator {
     this.builderOn = opts.builder ?? true;
     this.onUsage = opts.onUsage;
     this.onLimit = opts.onLimit;
+    this.activity = opts.activity ?? null;
+    this.onNotify = opts.onNotify;
   }
 
   /** Lead events that waited when the host stopped (host 0007 decision 1), picked up at the next start. */
@@ -381,6 +392,7 @@ export class Coordinator {
         if (!done) this.event(`The builder stopped before deciding recommendation ${recId} (${result.error ?? "it ended its run"}). Its last words: ${result.text.slice(0, 500) || "(none)"}.`);
         return;
       }
+      if (!done) this.onNotify?.("stopped", `The builder of ${featureName(feature)} stopped before the feature was confirmed${result.error ? ` (${result.error.slice(0, 120)})` : ""}.`);
       this.event(
         done
           ? `The builder for ${feature} finished: confirmed. Update the docs (status, what was built, commits) per the codebase's rules.`
@@ -414,6 +426,8 @@ export class Coordinator {
     const when = new Date(until).toLocaleString();
     this.log("warn", `paused: ${reason}; trying again at ${when}`);
     this.host.setState("paused", `${reason}; back at about ${when}`);
+    this.activity?.paused(`paused: ${reason}; back at about ${when}`);
+    if (!fromHub) this.onNotify?.("stopped", `The agents are paused: ${reason}. They carry on at about ${when}.`);
     this.resumeTimer = setTimeout(() => this.resume(), Math.max(1000, until - Date.now()));
   }
 
@@ -426,6 +440,7 @@ export class Coordinator {
     if (!this.paused) return;
     this.paused = null;
     this.log("info", "resuming after the usage limit");
+    this.activity?.paused(null);
     this.host.setState("running");
     const building = this.db.prepare("SELECT id FROM builder_queue WHERE state = 'building'").get() as Row | undefined;
     if (building && !this.builderRunning && this.builderOn) this.runBuilder(Number(building.id), "The host was paused at the usage limit and has resumed: carry on where you were.");
@@ -498,7 +513,9 @@ export class Coordinator {
       tools,
       instructions,
       guard: (name, input) => guard(role, this.codebase, name, input),
+      onStep: (name, input, subagent) => this.activity?.step(role, name, input, subagent),
     };
+    this.activity?.runStarted(role, feature);
     const before = this.db.prepare("SELECT input_tokens, output_tokens, cost_usd FROM sessions WHERE id = ?").get(sessionId) as Row | undefined;
     let result: TurnResult;
     try {
@@ -511,11 +528,11 @@ export class Coordinator {
         "UPDATE sessions SET sdk_session_id = COALESCE(?, sdk_session_id), input_tokens = ?, output_tokens = ?, context_tokens = ?, cost_usd = ? WHERE id = ?",
       )
       .run(result.sessionId, result.inputTokens, result.outputTokens, result.contextTokens, result.costUsd, sessionId);
-    // The SDK reports a resumed session's usage cumulatively: these are session totals; the hub gets this turn's share.
-    if (this.onUsage) {
-      const d = (now: number, was: unknown) => Math.max(0, now - Number(was ?? 0));
-      this.onUsage({ tokensIn: d(result.inputTokens, before?.input_tokens), tokensOut: d(result.outputTokens, before?.output_tokens), cost: d(result.costUsd, before?.cost_usd) });
-    }
+    // The SDK reports a resumed session's usage cumulatively: these are session totals; the hub and the run get this turn's share.
+    const d = (now: number, was: unknown) => Math.max(0, now - Number(was ?? 0));
+    const share = { tokensIn: d(result.inputTokens, before?.input_tokens), tokensOut: d(result.outputTokens, before?.output_tokens), cost: d(result.costUsd, before?.cost_usd) };
+    this.onUsage?.(share);
+    this.activity?.runEnded(role, share);
     this.log("info", `${role} turn done; session so far: ${result.inputTokens} in / ${result.outputTokens} out tokens, ~$${result.costUsd.toFixed(3)} at API prices; context now ${result.contextTokens}${result.error ? `; ${result.error}` : ""}`);
     return result;
   }
@@ -692,7 +709,12 @@ export class Coordinator {
           const id = Number(res.lastInsertRowid);
           const answer = new Promise<string>((resolve) => this.builderAnswers.set(id, { resolve }));
           this.event(`The builder of ${feature} asks (builder question ${id}): "${String(a.question)}". Answer with answer_builder: from the docs if they say; if it's unclear, clarify; otherwise ask the developers (whoever gave the related answers). If it would change an agreed doc, ask the people who decided it first.`);
-          return answer;
+          this.activity?.waiting("builder", "the lead's answer");
+          try {
+            return await answer;
+          } finally {
+            this.activity?.waiting("builder", null);
+          }
         },
       },
       {
@@ -701,6 +723,7 @@ export class Coordinator {
         schema: { text: z.string() },
         handler: async (a) => {
           this.event(`Builder progress on ${feature}: ${String(a.text)}`);
+          this.activity?.note(feature, String(a.text));
           return "the lead is told";
         },
       },
@@ -712,7 +735,10 @@ export class Coordinator {
         handler: async (a) => {
           const fb = new Promise<{ confirmed: boolean; notes: string }>((resolve) => this.feedback.set(builderId, { resolve }));
           this.event(`The builder of ${feature} (builder ${builderId}) reports it done: ${String(a.summary)}\nHow to try: ${String(a.howToTry)}\nAsk a developer to try it and confirm (an ask question); then call build_feedback.`);
+          this.activity?.waiting("builder", "someone to try it");
+          this.onNotify?.("built", `${featureName(feature)} is built and ready to try: ${String(a.summary).slice(0, 160)}`);
           const r = await fb;
+          this.activity?.waiting("builder", null);
           return r.confirmed ? `Confirmed by the developer (${r.notes}). Your work on ${feature} is done: end your run.` : `Not yet: ${r.notes}\nFix it, test, commit and report_done again.`;
         },
       },
@@ -927,7 +953,11 @@ export class Coordinator {
         name: "queue_build",
         description: "Run a build or test on the host through the build queue (one at a time, so builds never overlap): a named command from huddle.json or a command line. Waits for the result.",
         schema: { command: z.string() },
-        handler: async (a) => this.describeJob(await jobs.queue("builder", String(a.command)).done),
+        handler: async (a) => {
+          const r = await jobs.queue("builder", String(a.command)).done;
+          this.countBuild(feature, r);
+          return this.describeJob(r);
+        },
       });
     }
     const recs = this.recs;
@@ -945,6 +975,13 @@ export class Coordinator {
       });
     }
     return tools;
+  }
+
+  /** Decision 7: a third failed build in a row tells the owners. */
+  private countBuild(feature: string, r: JobResult): void {
+    if (r.state === "cancelled") return;
+    this.failedBuilds = r.exitCode === 0 ? 0 : this.failedBuilds + 1;
+    if (this.failedBuilds === 3) this.onNotify?.("stopped", `${featureName(feature)}: the builder's last 3 builds failed (${r.what}).`);
   }
 
   private describeJob(r: JobResult): string {
@@ -975,7 +1012,8 @@ export class Coordinator {
       description: "Ask the owner before an outward step the codebase's CLAUDE.md doesn't hand over (a push, a release, anything with accounts or secrets). Waits for the decision; returns the approval id to pass on.",
       schema: { what: z.string(), why: z.string() },
       handler: async (a) => {
-        const r = await this.requestApproval(role, String(a.what), String(a.why));
+        this.activity?.waiting(role, "an owner's approval");
+        const r = await this.requestApproval(role, String(a.what), String(a.why)).finally(() => this.activity?.waiting(role, null));
         return r.approve ? `approved (approval ${r.approvalId})${r.note ? `: ${r.note}` : ""}` : `declined${r.note ? `: ${r.note}` : ""}`;
       },
     };
@@ -1024,3 +1062,9 @@ You build one agreed project feature on the host machine, in the host's clone, f
 - When the feature is built and tested: \`report_done\` with what was built and how a developer can try it; it waits for a developer's feedback. Fix what comes back and report again; when you're told it's confirmed, end your run.
 - Outward steps the CLAUDE.md doesn't hand over need \`request_approval\`.
 `;
+
+/** "mod/features/0008-offline-villager-life/README.md" → "0008 offline villager life", for notifications. */
+function featureName(feature: string): string {
+  const m = /(\d{4})-([^/]+)\/(?:README\.md)?$/i.exec(feature.replace(/\\/g, "/"));
+  return m ? `${m[1]} ${m[2]!.replace(/-/g, " ")}` : feature;
+}

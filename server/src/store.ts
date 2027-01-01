@@ -308,6 +308,33 @@ const MIGRATIONS: string[] = [
   // developer is on a PC (a flag next to state 'sent', since the state's CHECK can't be altered).
   `ALTER TABLE questions ADD COLUMN needs_pc TEXT;
    ALTER TABLE commands ADD COLUMN waiting_for_pc INTEGER NOT NULL DEFAULT 0;`,
+  // Agent activity (host 0009): each lead turn or builder run with its usage, its steps in plain
+  // words (both kept 7 days), and the builder's progress notes per feature (kept).
+  `CREATE TABLE agent_runs (
+     id INTEGER PRIMARY KEY,
+     agent TEXT NOT NULL CHECK (agent IN ('lead', 'builder')),
+     feature TEXT,
+     started_at TEXT NOT NULL,
+     ended_at TEXT,
+     input_tokens INTEGER NOT NULL DEFAULT 0,
+     output_tokens INTEGER NOT NULL DEFAULT 0,
+     cost_usd REAL NOT NULL DEFAULT 0
+   );
+   CREATE TABLE agent_steps (
+     id INTEGER PRIMARY KEY,
+     run_id INTEGER NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
+     agent TEXT NOT NULL,
+     at TEXT NOT NULL,
+     text TEXT NOT NULL
+   );
+   CREATE INDEX agent_steps_at ON agent_steps(at);
+   CREATE TABLE progress_notes (
+     id INTEGER PRIMARY KEY,
+     feature TEXT NOT NULL,
+     at TEXT NOT NULL,
+     text TEXT NOT NULL
+   );
+   CREATE INDEX progress_notes_feature ON progress_notes(feature);`,
 ];
 
 export const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;

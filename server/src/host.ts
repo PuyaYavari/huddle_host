@@ -16,6 +16,7 @@ import {
   type Pass,
   type Device,
   type WaitingForPc,
+  type AgentStatus,
   type ClientMessage,
   type HostMessage,
   type RefusedReason,
@@ -263,6 +264,24 @@ export class Host extends EventEmitter<HostEvents> {
   /** What waits for each person's PC, for their status (host 0008 decision 6). */
   setWaitingForPc(fn: (developerId: number) => WaitingForPc[]): void {
     this.waitingForPcOf = fn;
+  }
+
+  private agentsNow: (() => AgentStatus[]) | null = null;
+  private agentsTimer: NodeJS.Timeout | null = null;
+
+  /** What the agents are doing, for everyone's status (host 0009). */
+  setAgents(fn: () => AgentStatus[]): void {
+    this.agentsNow = fn;
+  }
+
+  /** The agents' status changed: everyone gets it, at most about once a second (host 0009 decision 6). */
+  agentsChanged(): void {
+    if (this.agentsTimer) return;
+    this.agentsTimer = setTimeout(() => {
+      this.agentsTimer = null;
+      this.broadcastStatus();
+    }, 1000);
+    this.agentsTimer.unref?.();
   }
 
   /** Sends everyone their status again, e.g. after what waits for their PC changed. */
@@ -706,6 +725,7 @@ export class Host extends EventEmitter<HostEvents> {
       ...(this.stateReason ? { reason: this.stateReason } : {}),
       online: this.onlineDevelopers().map((d) => ({ name: d.name, role: d.role, ...(this.hubKey ? { device: this.deviceOf(d.id) ?? "pc" } : {}) })),
       ...(waiting.length ? { waitingForPc: waiting.slice(0, 50) } : {}),
+      ...(this.agentsNow ? { agents: this.agentsNow() } : {}),
     };
   }
 

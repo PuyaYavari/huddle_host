@@ -22,6 +22,15 @@ The host knows what its lead and builder are doing and tells the apps: a status 
 ## Database
 A new migration: `agent_runs` (id, agent, feature, started_at, ended_at, input_tokens, output_tokens, cost_usd), `agent_steps` (id, run_id, at, agent, text), `progress_notes` (id, feature, at, text). Existing data is untouched; an older host ignores the tables.
 
+## What was built
+- **Protocol 2.2** (`protocol/src/index.ts`, `hub.ts`): `AgentStatus` and `Status.agents`; `agents.get` → `agents` (status, notes; steps and runs for owners); the hub's state gets `activity` ("building" / "lead"), notify kinds `built` and `stopped`, project cards `activity`, and the `hub.notice` push.
+- **`server/src/activity.ts`** (`AgentActivity`, a host extension for `agents.get`): `runStarted` / `runEnded` (usage per run), `step` (tool call → plain words through `describeStep`, e.g. "read Mind.java", "edited Needs.java (+40 −3)", "ran gradlew test"; Huddle's own bookkeeping tools are left out), `waiting`, `paused`, `note`. `scrub` shortens text to 80 characters and hides anything that looks like a token, key, password or bearer value. Runs left unfinished by a restart are closed at start; steps and ended runs older than 7 days are pruned daily; notes stay.
+- **Store migration**: tables `agent_runs`, `agent_steps` (deleted with their run), `progress_notes`.
+- **`agent.ts`**: `Turn.onStep` is called for each tool call the SDK reports (the builder's subagents too).
+- **`coordinator.ts`**: each lead and builder run is recorded with its share of the usage; `ask_lead`, `request_approval` and `report_done` set "waiting for …"; `report_progress` keeps a note; `report_done` notifies "built" (to everyone on the project: the lead then asks one person to try it); three failed builds in a row, a builder stopping without being done, or a usage-limit pause notify "stopped" to owners.
+- **`host.ts`** sends `agents` in the status (at most once a second while they change); **`cli.ts`** wires it up and passes `activity` to the hub with the state.
+- Tests: `test/activity.test.ts` (plain words and scrubbing, status, details for developers and owners, 7-day retention, a scripted builder through the coordinator).
+
 ## Open questions
 None left.
 

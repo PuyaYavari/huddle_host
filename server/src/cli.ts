@@ -10,6 +10,7 @@ import { AppReleases, KEEP_BUILDS } from "./apps.js";
 import { CommandCenter } from "./commands.js";
 import { Coordinator } from "./coordinator.js";
 import { BuildQueue } from "./jobs.js";
+import { AgentActivity } from "./activity.js";
 import { Planning } from "./planning.js";
 import { Recommendations } from "./recommendations.js";
 import { DEFAULT_AGE_LIMIT_MS, DEFAULT_HAND_ON_MS, Desk } from "./desk.js";
@@ -128,6 +129,14 @@ switch (command) {
     // Host 0006: the feature overview, planning topics, proposals, the plan history.
     const planning = new Planning({ store, codebase, log, broadcast: (m) => host.broadcast(m), sendToOwner: (m) => host.sendToOwner(m), queue: () => desk.queue() });
     host.use(planning);
+    // Host 0009: what the lead and the builder are doing, in everyone's status.
+    const activity = new AgentActivity({ store });
+    host.use(activity);
+    host.setAgents(() => activity.agents());
+    activity.on("changed", () => host.agentsChanged());
+    setInterval(() => activity.prune(), 24 * 60 * 60 * 1000).unref();
+    // "built" and "stopped" notifications, set up behind the hub below (host 0009 decision 7).
+    let hubNotify: ((kind: "built" | "stopped", text: string) => void) | null = null;
     let bound: { host: string; port: number }[] = [];
     try {
       bound = await host.start();
@@ -147,7 +156,8 @@ switch (command) {
       const effort = hub?.settings.effort;
       const runner = new SdkAgentRunner({ cwd: codebase, billing: cfg.billing, ...(model ? { model } : {}), ...(effort ? { effort } : {}), log: (line) => log("info", line) });
       coordinator = new Coordinator({
-        store, desk, host, runner, codebase, log, commands, jobs, recommendations, dataDir, planning,
+        store, desk, host, runner, codebase, log, commands, jobs, recommendations, dataDir, planning, activity,
+        onNotify: (kind: "built" | "stopped", text: string) => hubNotify?.(kind, text),
         ...(cfg.leadContextLimit ? { leadContextLimit: cfg.leadContextLimit } : {}),
         ...(hub
           ? {
@@ -237,7 +247,8 @@ switch (command) {
     let last = "";
     const sendState = () => {
       if (stopping) return;
-      const s = { ...host.hubState(), busy: (coordinator?.busy ?? false) || jobs.busy };
+      const working = activity.cardActivity();
+      const s = { ...host.hubState(), busy: (coordinator?.busy ?? false) || jobs.busy, ...(working ? { activity: working } : {}) };
       const json = JSON.stringify(s);
       if (json === last) return;
       last = json;
@@ -246,11 +257,14 @@ switch (command) {
     setInterval(sendState, 2000).unref();
     host.on("online", sendState);
     host.on("offline", sendState);
+    activity.on("changed", sendState);
     // Phone notifications: the hub decides who gets a push (hub 0002 decision 7, host 0008 decision 5).
     const owners = () => store.developers().filter((d) => d.role === "owner" && !d.revoked).map((d) => store.hubIdOf(d.id)).filter((h): h is number => h !== null);
-    const notify = (hubIds: number[], kind: "pc" | "approval" | "planning", text: string, topicId?: number) => {
+    const everyone = () => store.developers().filter((d) => !d.revoked).map((d) => store.hubIdOf(d.id)).filter((h): h is number => h !== null);
+    const notify = (hubIds: number[], kind: "pc" | "approval" | "planning" | "built" | "stopped", text: string, topicId?: number) => {
       if (hubIds.length && !stopping) toHub({ type: "notify", hubIds, kind, text: text.slice(0, 300), ...(topicId ? { topicId } : {}) });
     };
+    hubNotify = (kind, text) => notify(kind === "built" ? everyone() : owners(), kind, text);
     commands.on("held", (c) => {
       const h = store.hubIdOf(c.developerId);
       if (h !== null) notify([h], "pc", `Needs your PC: ${c.what} (${c.why})`);

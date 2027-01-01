@@ -106,6 +106,8 @@ export const HostToHub = z.discriminatedUnion("type", [
     waiting: z.array(z.object({ hubId: PersonId, questions: z.number().int().nonnegative(), pc: z.number().int().nonnegative().optional() })),
     /** The lead or builder is working, or events wait: not idle (product 0004 decision 5). */
     busy: z.boolean(),
+    /** 2.2: which agent is working, for the project cards (hub 0003): the builder wins over the lead. */
+    activity: z.enum(["building", "lead"]).optional(),
   }),
   /** Usage of one finished turn (product 0004 decision 17). */
   z.object({ type: z.literal("usage"), tokensIn: z.number().int().nonnegative(), tokensOut: z.number().int().nonnegative(), cost: z.number().nonnegative() }),
@@ -118,7 +120,8 @@ export const HostToHub = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("notify"),
     hubIds: z.array(PersonId).min(1).max(200),
-    kind: z.enum(["pc", "approval", "planning"]),
+    /** 2.2: "built" (ready to try) and "stopped" (paused or failing), host 0009 decision 7. */
+    kind: z.enum(["pc", "approval", "planning", "built", "stopped"]),
     text: z.string().min(1).max(300),
     /** Where tapping it leads in the app (client 0007 decision 3), e.g. a Planning topic id. */
     topicId: z.number().int().positive().optional(),
@@ -143,6 +146,8 @@ export const ProjectCard = z.object({
   waiting: z.number().int().nonnegative(),
   /** 2.1: things there that wait for this person's PC (host 0008 decision 6, client 0007 decision 8). */
   waitingForPc: z.number().int().nonnegative().optional(),
+  /** 2.2: the project's agents at work (hub 0003 decision 1). */
+  activity: z.enum(["building", "lead"]).optional(),
 });
 export type ProjectCard = z.infer<typeof ProjectCard>;
 
@@ -280,6 +285,8 @@ export const HubMessage = z.discriminatedUnion("type", [
     /** 2.1: the phones' HTTPS address and whether it's set up. */
     phones: PhonesSetup.optional(),
   }),
+  /** 2.2: a project's build is ready to try, or its agents stopped (hub 0003 decision 2): the app shows a notice. */
+  z.object({ type: z.literal("hub.notice"), id, projectId: ProjectId, kind: z.enum(["built", "stopped"]), text: z.string().max(300) }),
   /** 2.1: this person's devices changed (a phone paired, signed out, came online). */
   z.object({ type: z.literal("hub.devices"), id, devices: z.array(DeviceInfo) }),
   /** 2.1: a pairing code for a phone, valid 10 minutes, and the address the QR opens. */
