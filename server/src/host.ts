@@ -139,6 +139,8 @@ export class Host extends EventEmitter<HostEvents> {
       (developerId, message) => {
         const conn = this.online.get(developerId);
         if (conn) this.send(conn, message);
+        // Questions changed: what waits for each PC may have too (host 0008 decision 6).
+        if (message.type === "waiting") this.scheduleStatus();
       },
       (developerId) => this.online.has(developerId),
       (developerId) => this.deviceOf(developerId),
@@ -268,6 +270,18 @@ export class Host extends EventEmitter<HostEvents> {
     this.broadcastStatus();
   }
 
+  private statusTimer: NodeJS.Timeout | null = null;
+
+  /** A status refresh a moment later, once for a burst of changes. */
+  private scheduleStatus(): void {
+    if (this.statusTimer || !this.waitingForPcOf) return;
+    this.statusTimer = setTimeout(() => {
+      this.statusTimer = null;
+      this.broadcastStatus();
+    }, 100);
+    this.statusTimer.unref?.();
+  }
+
   /** Whether a developer is connected from the host's own computer (host 0004 decision 10). */
   isLocal(developerId: number): boolean {
     const conn = this.online.get(developerId);
@@ -284,9 +298,14 @@ export class Host extends EventEmitter<HostEvents> {
   }
 
   /** Who is connected and what waits for whom, for the hub's badges (product 0004 decision 14). */
-  hubState(): { connected: number[]; waiting: { hubId: number; questions: number }[] } {
+  hubState(): { connected: number[]; waiting: { hubId: number; questions: number; pc?: number }[] } {
     const connected = [...this.online.keys()].map((id) => this.store.hubIdOf(id)).filter((h): h is number => h !== null);
-    const waiting = this.desk ? this.store.hubDevelopers().map((d) => ({ hubId: d.hubId, questions: this.desk!.waitingFor(d.id).count })) : [];
+    const waiting = this.desk
+      ? this.store.hubDevelopers().map((d) => {
+          const pc = this.waitingForPcOf?.(d.id).length ?? 0;
+          return { hubId: d.hubId, questions: this.desk!.waitingFor(d.id).count, ...(pc ? { pc } : {}) };
+        })
+      : [];
     return { connected, waiting };
   }
 

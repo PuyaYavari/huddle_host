@@ -38,6 +38,8 @@ None.
 - **CLI:** wires it all; behind the hub it sends `notify` for held commands (to that person), approvals and the lead's Planning replies and open proposals (to the owners).
 - **Tests:** `server/test/host0008.test.ts` (device in the online list, phone batches without PC questions, the batch following to the phone and the hand-on, commands held and released, held commands across a restart and cancelling one). 244 host tests pass.
 
+- **Later, for client 0007 (2027-01-01):** statuses are refreshed (debounced) whenever the desk tells people their waiting count changed, so a new `needsPc` question reaches the phone's list at once; the host's `state` to the hub carries each person's count of PC-waiting work (`waiting[].pc`). Test: "refreshes the status when the lead asks a question that needs a PC"; 245 host tests pass.
+
 ### Differences from the documents
 - **A held command is a flag, not a new state** (decision 4 said state `waiting_for_pc`): `commands.state` has a CHECK constraint SQLite can't alter, so held commands keep state `sent` with `waiting_for_pc = 1`. Same behaviour: in its own row, survives a restart.
 - **No push for a `needsPc` question** kept for someone on the phone; pushes for PC work come from held commands. Their "Waiting for your PC" list shows the questions.

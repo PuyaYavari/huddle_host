@@ -103,7 +103,7 @@ export const HostToHub = z.discriminatedUnion("type", [
     /** Hub ids of the people connected now. */
     connected: z.array(PersonId),
     /** What waits for each known person (badges, product 0004 decision 14). */
-    waiting: z.array(z.object({ hubId: PersonId, questions: z.number().int().nonnegative() })),
+    waiting: z.array(z.object({ hubId: PersonId, questions: z.number().int().nonnegative(), pc: z.number().int().nonnegative().optional() })),
     /** The lead or builder is working, or events wait: not idle (product 0004 decision 5). */
     busy: z.boolean(),
   }),
@@ -141,6 +141,8 @@ export const ProjectCard = z.object({
   state: ProjectState,
   /** Questions waiting for this person there. */
   waiting: z.number().int().nonnegative(),
+  /** 2.1: things there that wait for this person's PC (host 0008 decision 6, client 0007 decision 8). */
+  waitingForPc: z.number().int().nonnegative().optional(),
 });
 export type ProjectCard = z.infer<typeof ProjectCard>;
 

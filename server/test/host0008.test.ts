@@ -129,6 +129,13 @@ describe("PC-only work (host 0008)", () => {
     expect(handed.questions.map((q) => q.text)).toContain("Does the pottery wheel spin?");
   });
 
+  it("refreshes the status when the lead asks a question that needs a PC, so the phone's list is current", async () => {
+    const phone = await signIn(3, "Adrian", "phone");
+    ask("Does the pottery wheel spin?", { needsPc: "run the game" });
+    const s = await phone.c.next("status", (m) => (m.waitingForPc ?? []).length > 0);
+    expect(s.waitingForPc).toEqual([expect.objectContaining({ kind: "question", title: "Does the pottery wheel spin?", reason: "run the game" })]);
+  });
+
   it("holds a command for someone on the phone and sends it when they're on a PC", async () => {
     const phone = await signIn(2, "Adrian", "phone");
     const id = await commands.send({ developer: "Adrian", command: "run-game", why: "try the pottery wheel", askedBy: "lead" });
