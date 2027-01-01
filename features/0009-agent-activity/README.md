@@ -37,3 +37,4 @@ None left.
 ## Commits
 | Commit | Date | Release | What |
 |---|---|---|---|
+| [48653cf](https://github.com/PuyaYavari/huddle_host/commit/48653cf2f37ffd6bde20796765b062037edf6259) | 2027-01-01 | | Agent activity: status, plain-words step log, progress notes, usage per run, 7-day retention, built/stopped; protocol 2.2 |
