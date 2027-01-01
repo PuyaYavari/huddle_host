@@ -40,3 +40,4 @@ Behind a hub, developer rows are keyed by the hub's person id (hub 0001 decision
 ## Commits
 | Commit | Date | Release | What |
 |---|---|---|---|
+| [deb590d](https://github.com/PuyaYavari/huddle_host/commit/deb590d49305bd75d0571294e6c4a6f43a6f156e) | 2027-01-01 | | Protocol 2.0 with the hub messages, passes, `--hub` process, careful stop, usage and limit reports |
