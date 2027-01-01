@@ -84,7 +84,6 @@ export class Coordinator {
   private readonly activity: AgentActivity | null;
   private readonly onNotify: CoordinatorOptions["onNotify"];
   /** The builder's builds that failed in a row (a third sends "stopped", decision 7). */
-  private failedBuilds = 0;
   private upstreamTimer: NodeJS.Timeout | null = null;
 
   private events: string[] = [];
@@ -955,7 +954,6 @@ export class Coordinator {
         schema: { command: z.string() },
         handler: async (a) => {
           const r = await jobs.queue("builder", String(a.command)).done;
-          this.countBuild(feature, r);
           return this.describeJob(r);
         },
       });
@@ -975,13 +973,6 @@ export class Coordinator {
       });
     }
     return tools;
-  }
-
-  /** Decision 7: a third failed build in a row tells the owners. */
-  private countBuild(feature: string, r: JobResult): void {
-    if (r.state === "cancelled") return;
-    this.failedBuilds = r.exitCode === 0 ? 0 : this.failedBuilds + 1;
-    if (this.failedBuilds === 3) this.onNotify?.("stopped", `${featureName(feature)}: the builder's last 3 builds failed (${r.what}).`);
   }
 
   private describeJob(r: JobResult): string {
