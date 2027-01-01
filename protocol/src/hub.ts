@@ -82,6 +82,8 @@ export const HubToHost = z.discriminatedUnion("type", [
   z.object({ type: z.literal("disconnect"), hubId: PersonId, reason: z.string().max(200) }),
   /** Finish the current work, take no new work, then exit (host 0007 decision 1). */
   z.object({ type: z.literal("stop") }),
+  /** Something for the lead, e.g. "commit the huddle.json the owner saved" (product 0004 decision 19). */
+  z.object({ type: z.literal("event"), text: z.string().min(1).max(4000) }),
 ]);
 export type HubToHost = z.infer<typeof HubToHost>;
 

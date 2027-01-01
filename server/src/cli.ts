@@ -194,6 +194,9 @@ switch (command) {
         case "stop":
           void stopGracefully("the hub asked");
           break;
+        case "event":
+          coordinator?.event(m.data.text);
+          break;
         case "init":
           break;
       }
