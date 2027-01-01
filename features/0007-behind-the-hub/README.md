@@ -1,6 +1,6 @@
 # Behind the hub
 
-**Status:** Discussing (broken down from product 0004 on 2027-01-01) · **Project:** host (`host/`)
+**Status:** In progress (Puya; agreed 2027-01-01; broken down from product 0004 on 2027-01-01) · **Project:** host (`host/`)
 **Related:** hub 0001 Hub, client 0006 Projects
 **Product feature:** [0004 Multi-project hub](../../../features/0004-multi-project-hub/README.md)
 
