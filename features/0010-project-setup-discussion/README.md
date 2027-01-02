@@ -89,3 +89,5 @@ Additive: an older host ignores the new tables and column.
 ## Commits
 | Commit | Date | Release | What |
 |---|---|---|---|
+| [07ad8ed](https://github.com/PuyaYavari/huddle_host/commit/07ad8ed02b7bdc8a76a432dbd89c357166b4229e) | 2027-01-02 | | The setup discussion, the card, filling in the docs; protocol 2.3; the git status fix |
+| [35f5c90](https://github.com/PuyaYavari/huddle_host/commit/35f5c9081385073d854156fc5eea4a9599e96141) | 2027-01-02 | | The setup rules exported for the app's window; docs |
