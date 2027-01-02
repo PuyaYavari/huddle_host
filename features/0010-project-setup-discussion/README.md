@@ -1,6 +1,6 @@
 # Project setup discussion
 
-**Status:** Agreed (2027-01-02, broken down from product 0008) · **Project:** host (`host/`)
+**Status:** In progress (2027-01-02: built and tested; the real project on the owner's hub is left, product decision 18) · **Project:** host (`host/`)
 **Related:** hub 0004 Starting projects, client 0009 Start a project
 **Product feature:** [0008 Start a project](../../../features/0008-start-a-project/README.md)
 
@@ -61,6 +61,11 @@ sequenceDiagram
 - **Filling in the docs:** the fresh lead gets the card and the full discussion, writes the goal, the decisions and each sub-project's description, and commits the sub-projects first, then the root. The host allows the pushes of this step only, when GitHub was chosen.
 - **Without a remote:** commits stay local; push requests are answered "this project is local only" instead of failing.
 
+**As built:**
+- `server/src/setup.ts` (`ProjectSetup`) holds the setup; the tools are `reply_owner`, `show_setup` and, while the docs are written, `setup_done`. The rules for names and the card are in `protocol/src/setup.ts`, also exported alone as `@huddle/protocol/setup` for the app's window (the rest of the protocol needs Node).
+- "The creation's result back" is the host's next start: `init.setup` says `discuss` or `write`, with what was created on GitHub.
+- Found on the way and fixed: `git status` paths lost their first letter when the first change was an unstaged edit (`LAUDE.md`), so a commit could fail. This was an older bug.
+
 ## Failure cases
 - **The host restarts:** messages, card and state are stored; the discussion continues.
 - **The usage limit is reached:** the screen says when the lead resumes; while the docs are being written, "Open anyway" is offered.
@@ -75,9 +80,11 @@ None.
 
 ## Database
 One new migration in the host's store, additive:
-- **project_setup** (one row): state (discussing, card shown, confirmed, writing docs, done), the planning topic, the GitHub choice, when it was confirmed.
-- **setup_cards:** id, content (JSON), state (shown, replaced, confirmed), created.
-- **planning_messages:** a new nullable column for quick replies (JSON); existing rows stay empty.
+- **project_setup** (one row): the name, `topic_id` (the planning topic), `state` (discussing, confirmed, writing, done), `github` (JSON, null: local only), `confirmed_at`.
+- **setup_cards:** id, `content` (JSON), `state` (shown, replaced, confirmed), `after_message` (its place in the conversation), `created_at`.
+- **planning_messages:** a new nullable column `quick_replies` (JSON); existing rows stay empty.
+
+Additive: an older host ignores the new tables and column.
 
 ## Commits
 | Commit | Date | Release | What |
