@@ -633,8 +633,8 @@ export class Desk extends EventEmitter<DeskEvents> {
 
   /**
    * Runs every few seconds: a delivered batch unanswered past the timer (minus paused time)
-   * is handed on with context (decision 16); a question kept for someone who stays away that
-   * long goes back to routing.
+   * goes back to routing with context, for everyone including whoever had it (host 0002 decision
+   * 19); a question kept for someone who stays away that long goes back to routing too.
    */
   sweep(): void {
     const now = this.now().getTime();
@@ -657,8 +657,8 @@ export class Desk extends EventEmitter<DeskEvents> {
             this.log("returned", developerId, qid, `no answer within ${minutes} min; kept for ${name}`);
             continue;
           }
-          this.reroute(qid, developerId, `Handed on from ${name}: no answer within ${minutes} min`);
-          this.log("handed on", developerId, qid, `no answer within ${minutes} min`);
+          this.reroute(qid, null, `${name} had this question and didn't answer within ${minutes} min`);
+          this.log("returned", developerId, qid, `no answer within ${minutes} min; offered to everyone again`);
         }
         withdrawn.push({ developerId, batchId: Number(b.id), questionIds: qids });
         changed = true;
@@ -676,8 +676,8 @@ export class Desk extends EventEmitter<DeskEvents> {
       }
     });
     for (const w of withdrawn) {
-      this.notify(w.developerId, { type: "batch.withdrawn", batchId: w.batchId, questionIds: w.questionIds, reason: "Handed on: the batch wasn't answered in time" });
-      for (const q of w.questionIds) this.emit("handedOn", { questionId: q, from: this.store.developerById(w.developerId)!.name, note: "timer" });
+      this.notify(w.developerId, { type: "batch.withdrawn", batchId: w.batchId, questionIds: w.questionIds, reason: `no answer within ${Math.round(this.handOnMs / 60_000)} min. You can still get them until someone else does.` });
+      for (const q of w.questionIds) this.emit("handedOn", { questionId: q, from: this.store.developerById(w.developerId)!.name, note: "no answer in time; anyone can get it now, them included" });
     }
     if (changed) this.changed();
   }

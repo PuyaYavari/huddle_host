@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { HostMessage } from "@huddle/protocol";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Desk, DeskError } from "../src/desk.js";
-import { Store, type Developer } from "../src/store.js";
+import { MIGRATIONS, Store, type Developer } from "../src/store.js";
 
 let store: Store;
 let desk: Desk;
@@ -216,7 +216,7 @@ describe("answering (decisions 9, 11, 13)", () => {
 });
 
 describe("hand-on (decision 16) and the paused timer (decision 10)", () => {
-  it("hands an unanswered batch on after the timer, with context, and tells the holder", () => {
+  it("offers an unanswered batch to everyone after the timer, with context, and tells the holder", () => {
     const q = ask("Slow one");
     const b = batchOf("Bob")!;
     advance(59 * MIN);
@@ -226,8 +226,39 @@ describe("hand-on (decision 16) and the paused timer (decision 10)", () => {
     desk.sweep();
     expect(sentTo("Bob", "batch.withdrawn")[0]!.message).toMatchObject({ batchId: b.id, questionIds: [q] });
     const pb = batchOf("Alice")!;
-    expect(pb.questions[0]!.context!.note).toBe("Handed on from Bob: no answer within 60 min");
+    expect(pb.questions[0]!.context!.note).toBe("Bob had this question and didn't answer within 60 min");
     expect(() => desk.submit(dev.Bob!.id, b.id, [{ kind: "answer", questionId: q, choices: [0] }])).toThrow("isn't yours");
+  });
+
+  it("gives a timed-out question back to the same person if nobody else took it (decision 19)", () => {
+    const q = ask("Away for lunch");
+    const first = batchOf("Bob")!;
+    online.delete(dev.Bob!.id);
+    advance(61 * MIN);
+    desk.sweep();
+    online.add(dev.Bob!.id);
+    expect(desk.waitingFor(dev.Bob!.id).count).toBe(1);
+    const again = batchOf("Bob")!;
+    expect(again.id).not.toBe(first.id);
+    expect(again.questions.map((x) => x.id)).toEqual([q]);
+    // "Ask someone else" still rules them out.
+    desk.submit(dev.Bob!.id, again.id, [{ kind: "pass", questionId: q }]);
+    expect(desk.waitingFor(dev.Bob!.id).count).toBe(0);
+    expect(desk.waitingFor(dev.Alice!.id).count).toBe(1);
+  });
+
+  it("lifts only the timer's exclusions from an older store", () => {
+    const [timer, passed, byOwner] = [ask("Timer"), ask("Passed"), ask("Owner")];
+    const bob = dev.Bob!.id;
+    const log = store.db.prepare("INSERT INTO activity (at, kind, developer_id, question_id, text) VALUES ('2027-01-01', ?, ?, ?, ?)");
+    for (const q of [timer, passed, byOwner]) {
+      store.db.prepare("INSERT INTO question_excludes (question_id, developer_id) VALUES (?, ?)").run(q!, bob);
+      log.run("handed on", bob, q!, "no answer within 60 min");
+    }
+    log.run("passed", bob, passed!, "");
+    log.run("handed on", bob, byOwner!, "Handed on by the owner from Bob");
+    store.db.exec(MIGRATIONS.find((m) => m.startsWith("DELETE FROM question_excludes"))!);
+    expect(store.db.prepare("SELECT question_id AS q FROM question_excludes ORDER BY q").all().map((r) => Number(r.q))).toEqual([passed, byOwner]);
   });
 
   it("pauses the timer while a clarification waits for the lead, and delivers the reply in the batch", () => {

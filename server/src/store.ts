@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Role } from "@huddle/protocol";
 
 /** Numbered migrations; each runs once, in order. Never edit one that has shipped. */
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: string[] = [
   `CREATE TABLE developers (
      id INTEGER PRIMARY KEY,
      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -352,6 +352,13 @@ const MIGRATIONS: string[] = [
      created_at TEXT NOT NULL
    );
    ALTER TABLE planning_messages ADD COLUMN quick_replies TEXT;`,
+  // Running out of time no longer rules anyone out (host 0002 decision 19): lift the exclusions the
+  // timer made, keeping those from "ask someone else" and from the owner's hand-on.
+  `DELETE FROM question_excludes WHERE
+     EXISTS (SELECT 1 FROM activity a WHERE a.question_id = question_excludes.question_id AND a.developer_id = question_excludes.developer_id
+       AND a.kind = 'handed on' AND a.text LIKE 'no answer within%')
+     AND NOT EXISTS (SELECT 1 FROM activity a WHERE a.question_id = question_excludes.question_id AND a.developer_id = question_excludes.developer_id
+       AND (a.kind = 'passed' OR (a.kind = 'handed on' AND a.text LIKE 'Handed on by the owner%')));`,
 ];
 
 export const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;
