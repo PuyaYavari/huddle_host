@@ -10,13 +10,14 @@ import { CommandCenter } from "./commands.js";
 import type { BuildQueue, JobResult } from "./jobs.js";
 import type { Recommendations } from "./recommendations.js";
 import type { Desk, Option } from "./desk.js";
-import { changedFiles, commitOwn, heads, pullIfTracking } from "./git.js";
+import { changedFiles, commitOwn, heads, isLocalOnly, pullIfTracking } from "./git.js";
 import type { Host } from "./host.js";
 import { silentLogger, type Logger } from "./log.js";
 import { guard } from "./ownership.js";
 import type { Planning, Priority } from "./planning.js";
 import type { Store } from "./store.js";
 import type { AgentActivity } from "./activity.js";
+import { SETUP_INSTRUCTIONS, type ProjectSetup } from "./setup.js";
 
 export interface CoordinatorOptions {
   store: Store;
@@ -51,6 +52,8 @@ export interface CoordinatorOptions {
   activity?: AgentActivity;
   /** Host 0009 decision 7: "built" goes to everyone on the project, "stopped" to owners. */
   onNotify?: (kind: "built" | "stopped", text: string) => void;
+  /** Host 0010: a new project being set up: the discussion, then filling in the docs. */
+  setup?: ProjectSetup;
 }
 
 type Row = Record<string, unknown>;
@@ -83,6 +86,7 @@ export class Coordinator {
   private readonly onLimit: CoordinatorOptions["onLimit"];
   private readonly activity: AgentActivity | null;
   private readonly onNotify: CoordinatorOptions["onNotify"];
+  private readonly setup: ProjectSetup | null;
   /** The builder's builds that failed in a row (a third sends "stopped", decision 7). */
   private upstreamTimer: NodeJS.Timeout | null = null;
 
@@ -122,6 +126,7 @@ export class Coordinator {
     this.onLimit = opts.onLimit;
     this.activity = opts.activity ?? null;
     this.onNotify = opts.onNotify;
+    this.setup = opts.setup ?? null;
   }
 
   /** Lead events that waited when the host stopped (host 0007 decision 1), picked up at the next start. */
@@ -140,6 +145,21 @@ export class Coordinator {
   // ---- lifecycle ----------------------------------------------------------------
 
   start(): void {
+    if (this.setup) {
+      if (this.setup.begin()) {
+        // The structure was just created: a fresh lead, without the discussion's session and leftovers (host 0010 decision 11).
+        this.db.prepare("UPDATE sessions SET ended_at = ?, end_reason = 'setup' WHERE role = 'lead' AND ended_at IS NULL").run(this.iso());
+        rmSync(this.pendingFile, { force: true });
+      }
+      this.setup.on("lead", (text, priority) => this.event(text, priority));
+      if (this.setup.discussing) {
+        // Only the conversation: no overview, no builder, nothing to pull (host 0010 decision 9).
+        this.planning?.on("lead", (text, priority) => this.event(text, priority));
+        this.restoreEvents();
+        return;
+      }
+      if (this.setup.state === "writing") this.event(this.setup.writingEvent(), "high");
+    }
     this.commands?.on("outcome", (o) => {
       const text = CommandCenter.describe(o, this.dataDir);
       if (o.builderRequest !== null) this.answerBuilderQuestion(o.builderRequest, text, `client command ${o.commandId}`);
@@ -169,7 +189,20 @@ export class Coordinator {
     }
     d.on("collisionSettled", (c) => this.event(`Collision ${c.id} was settled (${c.how === "agreed" ? "the two agreed" : "the owner decided"}): ${c.outcome}. Write the outcome into the docs.`));
 
-    // Events that waited when the host last stopped (host 0007 decision 1).
+    this.restoreEvents();
+
+    // After a restart: waiting approvals and builder questions lost their waiters.
+    const lost = this.db.prepare("SELECT id, what FROM approvals WHERE state = 'waiting' AND requested_by = 'lead'").all() as Row[];
+    this.db.prepare("UPDATE approvals SET state = 'declined', note = 'the host restarted before a decision', decided_at = ? WHERE state = 'waiting'").run(this.iso());
+    for (const r of lost) this.event(`Approval ${String(r.id)} ("${String(r.what)}") was lost when the host restarted; ask again if it's still needed.`);
+    this.db.prepare("UPDATE builder_questions SET handling = 'lost: host restarted' WHERE answer IS NULL AND handling IS NULL").run();
+    const building = this.db.prepare("SELECT id FROM builder_queue WHERE state = 'building'").get() as Row | undefined;
+    if (building && this.builderOn) this.runBuilder(Number(building.id), "The host restarted. Any ask_lead, report_done or request_approval call you were waiting on was lost: check where you are and carry on (ask again if needed).");
+    else this.maybeStartBuilder();
+  }
+
+  /** Events that waited when the host last stopped (host 0007 decision 1). */
+  private restoreEvents(): void {
     if (existsSync(this.pendingFile)) {
       try {
         const saved = JSON.parse(readFileSync(this.pendingFile, "utf8")) as { events?: string[]; low?: string[] };
@@ -180,15 +213,6 @@ export class Coordinator {
       }
       rmSync(this.pendingFile, { force: true });
     }
-
-    // After a restart: waiting approvals and builder questions lost their waiters.
-    const lost = this.db.prepare("SELECT id, what FROM approvals WHERE state = 'waiting' AND requested_by = 'lead'").all() as Row[];
-    this.db.prepare("UPDATE approvals SET state = 'declined', note = 'the host restarted before a decision', decided_at = ? WHERE state = 'waiting'").run(this.iso());
-    for (const r of lost) this.event(`Approval ${String(r.id)} ("${String(r.what)}") was lost when the host restarted; ask again if it's still needed.`);
-    this.db.prepare("UPDATE builder_questions SET handling = 'lost: host restarted' WHERE answer IS NULL AND handling IS NULL").run();
-    const building = this.db.prepare("SELECT id FROM builder_queue WHERE state = 'building'").get() as Row | undefined;
-    if (building && this.builderOn) this.runBuilder(Number(building.id), "The host restarted. Any ask_lead, report_done or request_approval call you were waiting on was lost: check where you are and carry on (ask again if needed).");
-    else this.maybeStartBuilder();
   }
 
   async stop(): Promise<void> {
@@ -296,17 +320,18 @@ export class Coordinator {
   private async leadTurns(): Promise<void> {
     while (this.hasEvents && !this.paused && !this.stopped) {
       const batch = this.takeEvents();
-      await this.pullAndSee();
+      const talking = this.setup?.discussing ?? false;
+      if (!talking) await this.pullAndSee();
       const session = this.currentSession("lead");
       const handover = session ? null : this.lastHandover();
       const prompt = [
-        handover ? `You take over as the lead. Hand-over from the previous lead:\n${handover}\n` : session ? "" : "You are starting as the lead of this codebase. Read its CLAUDE.md and the feature index to see where things are.\n",
+        handover ? `You take over as the lead. Hand-over from the previous lead:\n${handover}\n` : session || talking ? "" : "You are starting as the lead of this codebase. Read its CLAUDE.md and the feature index to see where things are.\n",
         `New events (${this.iso()}):`,
         ...batch.map((e) => `- ${e}`),
         "",
         "Act on them with your tools, then end your turn.",
       ].join("\n");
-      const result = await this.runTurn("lead", prompt, session, this.leadTools(), LEAD_INSTRUCTIONS);
+      const result = await this.runTurn("lead", prompt, session, talking ? this.setup!.discussionTools() : this.leadTools(), talking ? SETUP_INSTRUCTIONS : LEAD_INSTRUCTIONS);
       await this.planning?.recordHistory();
       if (result.limit) {
         this.events.unshift(...batch); // nothing is lost: they're handled after the pause
@@ -328,7 +353,7 @@ export class Coordinator {
       "Your context is getting large, so a fresh lead session will take over after this turn. Write a short hand-over (at most 30 lines): what's under way, what you're waiting for, anything not yet in the docs or the store. Reply with the hand-over only; use no tools.",
       session,
       [],
-      LEAD_INSTRUCTIONS,
+      this.setup?.discussing ? SETUP_INSTRUCTIONS : LEAD_INSTRUCTIONS,
     );
     this.db.prepare("UPDATE sessions SET ended_at = ?, end_reason = 'context', handover = ? WHERE id = ?").run(this.iso(), r.text || "(no hand-over written)", session.id);
   }
@@ -511,7 +536,7 @@ export class Coordinator {
       ...(session?.sdk ? { resume: session.sdk } : {}),
       tools,
       instructions,
-      guard: (name, input) => guard(role, this.codebase, name, input),
+      guard: (name, input) => (this.setup?.discussing ? this.setup.guard(name) : null) ?? guard(role, this.codebase, name, input),
       onStep: (name, input, subagent) => this.activity?.step(role, name, input, subagent),
     };
     this.activity?.runStarted(role, feature);
@@ -685,6 +710,7 @@ export class Coordinator {
       },
       ...this.leadCommandTools(),
       ...this.planningTools(),
+      ...(this.setup?.writingTools() ?? []),
       this.approvalTool("lead"),
       {
         name: "commit_docs",
@@ -1011,14 +1037,16 @@ export class Coordinator {
   }
 
   private async commit(role: Role, a: Record<string, unknown>): Promise<string> {
-    const wantsPush = Boolean(a.push);
+    const localOnly = Boolean(a.push) && (await isLocalOnly(this.codebase, String(a.repo ?? ".")));
+    const wantsPush = Boolean(a.push) && !localOnly;
+    const covered = role === "lead" && (this.setup?.mayPush ?? false); // the setup's confirmation (host 0010 decision 5)
     const handedOver = typeof a.handedOverBy === "string" && a.handedOverBy.trim().length > 0;
-    if (wantsPush && !handedOver && !this.approved(a.approvalId as number | undefined)) {
+    if (wantsPush && !covered && !handedOver && !this.approved(a.approvalId as number | undefined)) {
       throw new Error("pushing needs the codebase's rule that hands it over (handedOverBy) or an approved request_approval (approvalId)");
     }
     const result = await commitOwn({ role, codebase: this.codebase, repo: String(a.repo ?? "."), message: String(a.message), push: wantsPush });
-    this.log("info", `${role} ${result}${wantsPush ? ` (push: ${handedOver ? `handed over: ${String(a.handedOverBy).slice(0, 80)}` : `approval ${String(a.approvalId)}`})` : ""}`);
-    return result;
+    this.log("info", `${role} ${result}${wantsPush ? ` (push: ${covered ? "covered by the setup's confirmation" : handedOver ? `handed over: ${String(a.handedOverBy).slice(0, 80)}` : `approval ${String(a.approvalId)}`})` : ""}`);
+    return localOnly ? `${result}; not pushed: this project is local only (no remote)` : result;
   }
 }
 

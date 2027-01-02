@@ -10,7 +10,8 @@ export function git(cwd: string, args: string[], timeoutMs = 120_000): Promise<{
   return new Promise((done) => {
     execFile("git", args, { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as { code?: unknown }).code === "number" ? ((err as { code: number }).code) : 1) : 0;
-      done({ code, out: `${stdout}${stderr}`.trim() });
+      // Only the end: `git status --porcelain` starts with a space for an unstaged change, and it counts.
+      done({ code, out: `${stdout}${stderr}`.trimEnd() });
     });
   });
 }
@@ -66,6 +67,12 @@ export async function commitOwn(req: CommitRequest): Promise<string> {
     pushed = p.code === 0 ? "; pushed" : `; push failed: ${p.out.split("\n").slice(-3).join(" ")}`;
   }
   return `committed ${hash.slice(0, 7)} in ${req.repo || "."} (${mine.length} file(s))${pushed}`;
+}
+
+/** Whether a repo has no remote: a project started local only (host 0010 decision 6). */
+export async function isLocalOnly(codebase: string, repo: string): Promise<boolean> {
+  const r = await git(resolve(codebase, repo || "."), ["remote"]);
+  return r.code === 0 && r.out.trim() === "";
 }
 
 /** Brings the clone up to date before the lead works from the docs (host 0003 requirement); quiet when there's no upstream. */

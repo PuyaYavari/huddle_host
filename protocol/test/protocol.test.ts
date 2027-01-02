@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkVersion, HostToHub, HubToHost, parseClientMessage, parseHostMessage, parseHubClientMessage, parseHubMessage, PROTOCOL_VERSION } from "../src/index.js";
+import { checkVersion, defaultRepos, githubProblem, HostToHub, HubToHost, parseClientMessage, parseHostMessage, parseHubClientMessage, parseHubMessage, PROTOCOL_VERSION, safeName, SetupFolder } from "../src/index.js";
 
 const client = { name: "huddle-client", version: "0.1.0" };
 const now = new Date().toISOString();
@@ -56,6 +56,10 @@ const clientMessages = [
   { type: "plan.reorder", id: "49", keys: ["mod/0008", "mod/0006"] },
   { type: "plan.history", id: "50", limit: 20 },
   { type: "questions.byFeature", id: "51" },
+  { type: "setup.get", id: "52" },
+  { type: "setup.show", id: "53" },
+  { type: "setup.confirm", id: "54", cardId: 1, folders: { backend: "api" }, github: { account: "alice", visibility: "private", root: "Game_Root", repos: { api: "game_api" } } },
+  { type: "setup.confirm", id: "55", cardId: 1, github: null },
 ];
 
 const answerView = { answerId: 1, questionId: 1, question: "Q?", answer: "Yes", by: "Bob", at: now };
@@ -64,6 +68,10 @@ const questionView = {
   multiSelect: false, context: { note: "Handed on", related: [answerView] }, clarifications: [{ id: 1, text: "?", reply: null }],
 };
 
+const setupView = {
+  name: "Game", topicId: 1, state: "discussing",
+  cards: [{ id: 1, card: { goal: "A daily puzzle", users: "Commuters", layout: "multi", projects: [{ name: "Backend", folder: "backend", role: "The API", stack: "Kotlin" }], decisions: [], undecided: ["Name"] }, state: "shown", at: now, afterMessage: 2 }],
+};
 const status = { state: "running", online: [{ name: "Alice", role: "owner" }] };
 const feature = {
   key: "mod/0008", level: "project", parent: "product/0003", group: "Villager AI", name: "Offline life", status: "Discussing", description: "Villagers live on.",
@@ -79,6 +87,9 @@ const hostMessages = [
   { type: "topics", id: "62", replyTo: "a", topics: [topicView] },
   { type: "topic", id: "63", replyTo: "a", topic: topicView, messages: [message], proposals: [proposal], leadWorking: true },
   { type: "planning.message", id: "64", topic: topicView, message },
+  { type: "planning.message", id: "64b", topic: topicView, message: { ...message, quickReplies: ["Android", "Both"] } },
+  { type: "setup.changed", id: "64c", setup: setupView },
+  { type: "setup", id: "64d", replyTo: "a", setup: setupView },
   { type: "proposal.changed", id: "65", proposal },
   { type: "planning.lead", id: "66", working: false },
   { type: "history", id: "67", replyTo: "a", items: [{ id: 1, at: now, why: "0008 first", commit: ".@abc", files: ["features/README.md"], diff: "-x\n+y", proposalId: 2 }] },
@@ -211,6 +222,22 @@ const hubMessages = [
   { type: "refused", id: "10", reason: "version_mismatch", message: "update", hostVersion: PROTOCOL_VERSION, update: "client" },
   { type: "app.available", id: "11", version: "0.4.1" },
 ];
+
+describe("starting a project (2.3)", () => {
+  it("makes names safe as folders and repositories", () => {
+    expect(safeName("Köşe Oyunu!")).toBe("Kose-Oyunu");
+    expect(safeName("con")).toBe("project");
+    expect(defaultRepos("Game", ["backend", "app"], "multi")).toEqual({ root: "Game_Root", repos: { backend: "game_backend", app: "game_app" } });
+    expect(defaultRepos("Game", ["app"], "single")).toEqual({ root: "Game", repos: {} });
+  });
+  it("refuses folders outside the root, reserved names and repeated repositories", () => {
+    for (const f of ["../x", "a/b", "con", "features", ".git", "-x", ""]) expect(SetupFolder.safeParse(f).success, f).toBe(false);
+    const g = { account: "alice", visibility: "private" as const, root: "Game", repos: { app: "game" } };
+    expect(githubProblem(g, ["app"])).toMatch(/same name/);
+    expect(githubProblem(g, ["app", "web"])).toMatch(/web/);
+    expect(githubProblem({ ...g, root: "Game_Root" }, ["app"])).toBeNull();
+  });
+});
 
 describe("the hub's messages (product 0004)", () => {
   it.each(hubClientMessages.map((m) => [m.type, m] as const))("parses app → hub %s", (_, m) => {

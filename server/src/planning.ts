@@ -87,6 +87,8 @@ export class Planning extends EventEmitter<{ lead: [text: string, priority: Prio
   private pendingKeys = new Set<string>();
   private pendingOrder = false;
   private pushTimer: NodeJS.Timeout | null = null;
+  /** The setup discussion of a new project (host 0010), while it lasts: the lead answers it with other tools. */
+  setupTopic: number | null = null;
 
   constructor(private readonly opts: PlanningOptions) {
     super();
@@ -335,7 +337,12 @@ export class Planning extends EventEmitter<{ lead: [text: string, priority: Prio
     const rows = (limit
       ? (this.db.prepare("SELECT * FROM planning_messages WHERE topic_id = ? ORDER BY id DESC LIMIT ?").all(topicId, limit) as Row[]).reverse()
       : (this.db.prepare("SELECT * FROM planning_messages WHERE topic_id = ? ORDER BY id").all(topicId) as Row[]));
-    return rows.map((r) => ({ id: Number(r.id), topicId, from: r.sender as "owner" | "lead", text: String(r.text), at: String(r.at) }));
+    return rows.map((r) => ({ id: Number(r.id), topicId, from: r.sender as "owner" | "lead", text: String(r.text), at: String(r.at), ...(r.quick_replies ? { quickReplies: JSON.parse(String(r.quick_replies)) as string[] } : {}) }));
+  }
+
+  /** A whole topic as text, for a lead that takes it over (host 0010 decision 11). */
+  transcript(topicId: number): string {
+    return this.messages(topicId).map((m) => `${m.from}: ${m.text}`).join("\n");
   }
 
   private proposalView(r: Row): Proposal {
@@ -384,11 +391,17 @@ export class Planning extends EventEmitter<{ lead: [text: string, priority: Prio
     return Number(res.lastInsertRowid);
   }
 
-  private addMessage(topicId: number, from: "owner" | "lead", text: string): Message {
+  /** A message Huddle writes itself: stored, without telling the lead or notifying anyone (host 0010 decision 13). */
+  seedMessage(topicId: number, from: "owner" | "lead", text: string): void {
+    this.db.prepare("INSERT INTO planning_messages (topic_id, sender, text, at) VALUES (?, ?, ?, ?)").run(topicId, from, text, this.iso());
+  }
+
+  private addMessage(topicId: number, from: "owner" | "lead", text: string, quickReplies?: string[]): Message {
     this.topicRow(topicId);
     const at = this.iso();
-    const res = this.db.prepare("INSERT INTO planning_messages (topic_id, sender, text, at) VALUES (?, ?, ?, ?)").run(topicId, from, text, at);
-    const message = { id: Number(res.lastInsertRowid), topicId, from, text, at };
+    const quick = quickReplies?.length ? quickReplies : null;
+    const res = this.db.prepare("INSERT INTO planning_messages (topic_id, sender, text, at, quick_replies) VALUES (?, ?, ?, ?, ?)").run(topicId, from, text, at, quick ? JSON.stringify(quick) : null);
+    const message = { id: Number(res.lastInsertRowid), topicId, from, text, at, ...(quick ? { quickReplies: quick } : {}) };
     this.opts.sendToOwner({ type: "planning.message", topic: this.topicView(this.topicRow(topicId)), message });
     return message;
   }
@@ -409,14 +422,18 @@ export class Planning extends EventEmitter<{ lead: [text: string, priority: Prio
 
   ownerWrites(topicId: number, text: string): void {
     this.addMessage(topicId, "owner", text);
+    if (topicId === this.setupTopic) {
+      this.toLead(`The owner writes in the setup discussion.\n${this.context(topicId)}\nAnswer with reply_owner, or show_setup when you have enough.`, "high");
+      return;
+    }
     this.toLead(
       `Planning: the owner writes in a topic.\n${this.context(topicId)}\nAnswer with reply_topic (topicId ${topicId}; markdown is fine). To suggest a change to the plan or to a feature, make it a proposal with propose (title, why, changes before → after): the owner applies or rejects it.`,
       "high",
     );
   }
 
-  leadReply(topicId: number, text: string): void {
-    this.addMessage(topicId, "lead", text);
+  leadReply(topicId: number, text: string, quickReplies?: string[]): void {
+    this.addMessage(topicId, "lead", text, quickReplies);
   }
 
   leadOpen(subject: string, feature: string | undefined, why: string, text: string): number {

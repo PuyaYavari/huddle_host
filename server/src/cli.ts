@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { HostToHub, HubToHost, type ProjectSettings } from "@huddle/protocol";
+import { HostToHub, HubToHost, type HostSetup, type ProjectSettings } from "@huddle/protocol";
 import { SdkAgentRunner } from "./agent.js";
 import { AppReleases, KEEP_BUILDS } from "./apps.js";
 import { CommandCenter } from "./commands.js";
@@ -13,6 +13,7 @@ import { BuildQueue } from "./jobs.js";
 import { AgentActivity } from "./activity.js";
 import { Planning } from "./planning.js";
 import { Recommendations } from "./recommendations.js";
+import { ProjectSetup } from "./setup.js";
 import { DEFAULT_AGE_LIMIT_MS, DEFAULT_HAND_ON_MS, Desk } from "./desk.js";
 import { DEFAULT_PORT, Host } from "./host.js";
 import { startLeadConsole } from "./leadconsole.js";
@@ -129,6 +130,11 @@ switch (command) {
     // Host 0006: the feature overview, planning topics, proposals, the plan history.
     const planning = new Planning({ store, codebase, log, broadcast: (m) => host.broadcast(m), sendToOwner: (m) => host.sendToOwner(m), queue: () => desk.queue() });
     host.use(planning);
+    // Host 0010: a new project being set up (the hub says so), or one whose docs weren't finished yet.
+    const setup = hub && (hub.setup || ProjectSetup.unfinished(store))
+      ? new ProjectSetup({ store, planning, ...(hub.setup ? { setup: hub.setup } : {}), sendToOwner: (m) => host.sendToOwner(m), toHub })
+      : null;
+    if (setup) host.use(setup);
     // Host 0009: what the lead and the builder are doing, in everyone's status.
     const activity = new AgentActivity({ store });
     host.use(activity);
@@ -157,6 +163,7 @@ switch (command) {
       const runner = new SdkAgentRunner({ cwd: codebase, billing: cfg.billing, ...(model ? { model } : {}), ...(effort ? { effort } : {}), log: (line) => log("info", line) });
       coordinator = new Coordinator({
         store, desk, host, runner, codebase, log, commands, jobs, recommendations, dataDir, planning, activity,
+        ...(setup ? { setup } : {}),
         onNotify: (kind: "built" | "stopped", text: string) => hubNotify?.(kind, text),
         ...(cfg.leadContextLimit ? { leadContextLimit: cfg.leadContextLimit } : {}),
         ...(hub
@@ -179,7 +186,7 @@ switch (command) {
       });
       commands.on("held", (c) => lead.event(`Command ${c.commandId} (${c.what}) for ${c.developer} is held until they're on a PC; it runs then.`, "low"));
       coordinator.start();
-      coordinator.event("The host started. Check the feature index, the docs and the open questions (read_queue), and carry on with whatever is due.");
+      if (!setup?.discussing) coordinator.event("The host started. Check the feature index, the docs and the open questions (read_queue), and carry on with whatever is due.");
       log("info", `lead: ${cfg.billing === "subscription" ? "Claude subscription (claude login)" : "API key"}${cfg.model ? `, model ${cfg.model}` : ""}`);
     }
     const shutdown = async () => {
@@ -271,6 +278,7 @@ switch (command) {
     });
     host.on("toOwner", (m) => {
       if (m.type === "approval") notify(owners(), "approval", `The lead asks: ${m.what}`);
+      else if (m.type === "setup.changed" && m.setup.state === "discussing") notify(owners(), "planning", `The setup of ${m.setup.name} is ready to confirm`, m.setup.topicId);
       else if (m.type === "planning.message" && m.message.from === "lead") notify(owners(), "planning", `${m.topic.subject}: ${m.message.text}`, m.topic.id);
       else if (m.type === "proposal.changed" && m.proposal.state === "open") notify(owners(), "planning", `Proposal: ${m.proposal.title}`, m.proposal.topicId);
     });
@@ -332,7 +340,7 @@ function toHub(m: HostToHub): void {
 }
 
 /** Waits for the hub's init: the pass key and the project's settings (hub 0001 decisions 1, 2). */
-function hubInit(): Promise<{ key: Buffer; settings: ProjectSettings }> {
+function hubInit(): Promise<{ key: Buffer; settings: ProjectSettings; setup?: HostSetup }> {
   if (!process.send) fail("--hub: this host must be started by the hub (no IPC channel)");
   return new Promise((done) => {
     const timer = setTimeout(() => fail("--hub: no init from the hub within 30 s"), 30_000);
@@ -341,7 +349,7 @@ function hubInit(): Promise<{ key: Buffer; settings: ProjectSettings }> {
       if (!m.success || m.data.type !== "init") return;
       clearTimeout(timer);
       process.off("message", onMessage);
-      done({ key: Buffer.from(m.data.key, "base64"), settings: m.data.settings });
+      done({ key: Buffer.from(m.data.key, "base64"), settings: m.data.settings, ...(m.data.setup ? { setup: m.data.setup } : {}) });
     };
     process.on("message", onMessage);
   });

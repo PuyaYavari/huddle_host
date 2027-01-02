@@ -4,6 +4,7 @@
 // schemas, one version for everything (PROTOCOL_VERSION).
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { GithubAccount, GithubChoice, SetupCard, SetupProgress, SetupState } from "./setup.js";
 
 const id = z.string().min(1).max(64);
 const replyTo = id;
@@ -74,9 +75,18 @@ export const ProjectSettings = z.object({
 });
 export type ProjectSettings = z.infer<typeof ProjectSettings>;
 
+/** 2.3: a project being set up (host 0010): the discussion, or filling in the docs after the creation. */
+export const HostSetup = z.object({
+  name: z.string().max(100),
+  phase: z.enum(["discuss", "write"]),
+  /** What was created on GitHub; null: local only. Only with phase "write". */
+  github: GithubChoice.nullable().optional(),
+});
+export type HostSetup = z.infer<typeof HostSetup>;
+
 export const HubToHost = z.discriminatedUnion("type", [
   /** First message: the pass key (never on the host's disk) and the project's settings. */
-  z.object({ type: z.literal("init"), key: z.string().min(16), projectId: ProjectId, settings: ProjectSettings }),
+  z.object({ type: z.literal("init"), key: z.string().min(16), projectId: ProjectId, settings: ProjectSettings, setup: HostSetup.optional() }),
   /** Another lead hit the usage limit: pause until then (product 0004 decision 17). */
   z.object({ type: z.literal("pause"), reason: z.string().max(500), until: z.number().int() }),
   z.object({ type: z.literal("resume") }),
@@ -128,6 +138,10 @@ export const HostToHub = z.discriminatedUnion("type", [
   }),
   /** Stopping: what it still waits for (host 0007 decision 1). */
   z.object({ type: z.literal("stopping"), waitingFor: z.array(z.enum(["lead", "builder"])) }),
+  /** 2.3: the owner confirmed the setup card: the hub creates the structure (host 0010 decision 4). */
+  z.object({ type: z.literal("setup.confirmed"), card: SetupCard, github: GithubChoice.nullable() }),
+  /** 2.3: the lead has filled in the docs: the project is ready (host 0010 decision 14). */
+  z.object({ type: z.literal("setup.done") }),
 ]);
 export type HostToHub = z.infer<typeof HostToHub>;
 
@@ -148,6 +162,8 @@ export const ProjectCard = z.object({
   waitingForPc: z.number().int().nonnegative().optional(),
   /** 2.2: the project's agents at work (hub 0003 decision 1). */
   activity: z.enum(["building", "lead"]).optional(),
+  /** 2.3: still being set up (only the hub owner sees it, client 0009 decision 11). */
+  setup: SetupState.optional(),
 });
 export type ProjectCard = z.infer<typeof ProjectCard>;
 
@@ -191,6 +207,12 @@ export const HubView = z.object({
       error: z.string().max(4000).nullable(),
       connected: z.array(Name),
       waitingFor: z.array(z.enum(["lead", "builder"])),
+      /** 2.3: still being set up, the creation's or a publishing's steps, and whether the lead looks stuck writing the docs. */
+      setup: SetupState.optional(),
+      progress: SetupProgress.optional(),
+      stuck: z.boolean().optional(),
+      /** 2.3: started here without GitHub; "Publish to GitHub" is offered (hub 0004 decision 6). */
+      localOnly: z.boolean().optional(),
     }),
   ),
   people: z.array(
@@ -247,6 +269,20 @@ export const HubClientMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("hub.project.start"), id, projectId: ProjectId }),
   z.object({ type: z.literal("hub.project.stop"), id, projectId: ProjectId }),
   z.object({ type: z.literal("hub.project.huddleJson"), id, projectId: ProjectId, text: z.string().min(2).max(100_000) }),
+  // 2.3: starting a project (hub 0004), the hub owner's too.
+  /** The folder for a name (or the one typed), and whether it can be used. */
+  z.object({ type: z.literal("hub.setup.check"), id, name: z.string().max(100), root: z.string().max(500).optional() }),
+  /** Whether gh is ready on the hub's computer, and the accounts to choose from. */
+  z.object({ type: z.literal("hub.github"), id }),
+  /** Makes the folder and adds the project as "setting up"; answers hub.project. */
+  z.object({ type: z.literal("hub.setup.start"), id, name: z.string().trim().min(1).max(100), root: z.string().min(1).max(500) }),
+  z.object({ type: z.literal("hub.setup.cancel"), id, projectId: ProjectId }),
+  /** After a failed step: again, with new names, or local only (null). Absent: the same choice. */
+  z.object({ type: z.literal("hub.setup.retry"), id, projectId: ProjectId, github: GithubChoice.nullable().optional() }),
+  /** "Open anyway" while the docs are being written. */
+  z.object({ type: z.literal("hub.setup.open"), id, projectId: ProjectId }),
+  /** A local project's repositories, created on GitHub now. */
+  z.object({ type: z.literal("hub.project.publish"), id, projectId: ProjectId, github: GithubChoice }),
   z.object({ type: z.literal("hub.invite.create"), id, name: Name, grants: z.array(Grant).max(100) }),
   z.object({ type: z.literal("hub.person.remove"), id, personId: PersonId }),
   z.object({ type: z.literal("hub.person.revoke"), id, personId: PersonId }),
@@ -309,6 +345,12 @@ export const HubMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("hub.invite"), id, replyTo, code: z.string(), name: Name, expiresAt: z.iso.datetime() }),
   /** After hub.project.add: the project, and a starter huddle.json when it has none (product 0004 decision 19). */
   z.object({ type: z.literal("hub.project"), id, replyTo, projectId: ProjectId, starter: z.string().optional() }),
+  /** 2.3: the reply to hub.setup.check. */
+  z.object({ type: z.literal("hub.setup.checked"), id, replyTo, root: z.string().max(500), problem: z.string().max(500).nullable() }),
+  /** 2.3: the reply to hub.github. */
+  z.object({ type: z.literal("hub.github"), id, replyTo, ready: z.boolean(), reason: z.string().max(500).nullable(), accounts: z.array(GithubAccount).max(200) }),
+  /** 2.3: the reply to hub.setup.cancel: the folder, when it was kept because it holds other files. */
+  z.object({ type: z.literal("hub.setup.cancelled"), id, replyTo, keptFolder: z.string().max(500).nullable() }),
   z.object({ type: z.literal("hub.activity"), id, replyTo, entries: z.array(HubActivityEntry) }),
   z.object({ type: z.literal("ok"), id, replyTo }),
   z.object({

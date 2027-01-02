@@ -5,12 +5,15 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { HubClientMessage, HubMessage } from "./hub.js";
+import { GithubChoice, SetupCard, SetupFolder } from "./setup.js";
 
 export * from "./hub.js";
+export * from "./setup.js";
 
 /** "major.minor". A different major refuses the connection; a newer minor only adds. */
 /** 2.0: the hub (product 0004): apps talk to the hub, hosts sit behind it (decision 22). */
-export const PROTOCOL_VERSION = "2.2";
+/** 2.3: starting a project (product 0008). */
+export const PROTOCOL_VERSION = "2.3";
 
 /** The host checks a client's version when it says hello or joins (decision 7). */
 export function checkVersion(
@@ -342,6 +345,21 @@ export const QuestionsByFeature = z.object({ type: z.literal("questions.byFeatur
 /** 2.2: the agents' details for the panel (host 0009 decision 6): notes on a feature, and for owners steps and runs. */
 export const AgentsGet = z.object({ type: z.literal("agents.get"), id, feature: FeatureKey.optional() });
 
+// ---- setting up a new project: client side (host 0010), 2.3 --------------------
+
+/** Hub owner: the setup's state and cards; the messages are its planning topic's. */
+export const SetupGet = z.object({ type: z.literal("setup.get"), id });
+/** Hub owner: "Show the setup": the lead makes the card from what it knows (decision 15). */
+export const SetupShow = z.object({ type: z.literal("setup.show"), id });
+/** Hub owner: confirms the newest card, with edited folder names (old → new) and the GitHub choice (null: local only). */
+export const SetupConfirm = z.object({
+  type: z.literal("setup.confirm"),
+  id,
+  cardId: z.number().int().positive(),
+  folders: z.record(SetupFolder, SetupFolder).optional(),
+  github: GithubChoice.nullable(),
+});
+
 export const ClientMessage = z.discriminatedUnion("type", [
   Hello,
   Join,
@@ -380,6 +398,9 @@ export const ClientMessage = z.discriminatedUnion("type", [
   PlanHistory,
   QuestionsByFeature,
   AgentsGet,
+  SetupGet,
+  SetupShow,
+  SetupConfirm,
 ]);
 export type ClientMessage = z.infer<typeof ClientMessage>;
 
@@ -693,7 +714,10 @@ export const TopicView = z.object({
   lastFrom: z.enum(["owner", "lead"]).nullable(),
   openProposals: z.number().int().nonnegative(),
 });
-export const PlanningMessageView = z.object({ id: z.number().int().positive(), topicId: TopicId, from: z.enum(["owner", "lead"]), text: z.string(), at: z.iso.datetime() });
+export const PlanningMessageView = z.object({ id: z.number().int().positive(), topicId: TopicId, from: z.enum(["owner", "lead"]), text: z.string(), at: z.iso.datetime(),
+  /** 2.3: suggested answers, the recommended one first (host 0010 decision 10). */
+  quickReplies: z.array(z.string().max(200)).max(6).optional(),
+});
 export const ProposalChange = z.object({ what: z.string().max(300), before: z.string().max(4000), after: z.string().max(4000) });
 export const ProposalView = z.object({
   id: ProposalId,
@@ -771,6 +795,27 @@ export const Agents = z.object({
   runs: z.array(AgentRun).max(100).optional(),
 });
 
+/** 2.3: a new project's setup (host 0010). The messages are in the planning topic `topicId`. */
+export const SetupView = z.object({
+  name: z.string().max(100),
+  topicId: TopicId,
+  state: z.enum(["discussing", "confirmed", "writing", "done"]),
+  cards: z.array(
+    z.object({
+      id: z.number().int().positive(),
+      card: SetupCard,
+      state: z.enum(["shown", "replaced", "confirmed"]),
+      at: z.iso.datetime(),
+      /** The newest message when it was shown: where it sits in the conversation. */
+      afterMessage: z.number().int().nonnegative(),
+    }),
+  ),
+});
+export type SetupView = z.infer<typeof SetupView>;
+export const Setup = z.object({ type: z.literal("setup"), id, replyTo, setup: SetupView });
+/** Pushed to the owner when a card is shown or the state changes. */
+export const SetupChanged = z.object({ type: z.literal("setup.changed"), id, setup: SetupView });
+
 export const HostMessage = z.discriminatedUnion("type", [
   Welcome,
   Refused,
@@ -808,6 +853,8 @@ export const HostMessage = z.discriminatedUnion("type", [
   History,
   FeatureQuestions,
   Agents,
+  Setup,
+  SetupChanged,
 ]);
 export type HostMessage = z.infer<typeof HostMessage>;
 

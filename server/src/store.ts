@@ -335,6 +335,23 @@ const MIGRATIONS: string[] = [
      text TEXT NOT NULL
    );
    CREATE INDEX progress_notes_feature ON progress_notes(feature);`,
+  // Setting up a new project (host 0010): its state, the setup cards, quick replies on messages.
+  `CREATE TABLE project_setup (
+     id INTEGER PRIMARY KEY CHECK (id = 1),
+     name TEXT NOT NULL,
+     topic_id INTEGER NOT NULL REFERENCES planning_topics(id),
+     state TEXT NOT NULL CHECK (state IN ('discussing', 'confirmed', 'writing', 'done')),
+     github TEXT,
+     confirmed_at TEXT
+   );
+   CREATE TABLE setup_cards (
+     id INTEGER PRIMARY KEY,
+     content TEXT NOT NULL,
+     state TEXT NOT NULL CHECK (state IN ('shown', 'replaced', 'confirmed')),
+     after_message INTEGER NOT NULL,
+     created_at TEXT NOT NULL
+   );
+   ALTER TABLE planning_messages ADD COLUMN quick_replies TEXT;`,
 ];
 
 export const INVITE_LIFETIME_MS = 24 * 60 * 60 * 1000;
